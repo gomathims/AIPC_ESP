@@ -2262,3 +2262,50 @@ table td, table th { padding: 0.2rem 0.35rem !important; font-size: 0.78rem; }
   color: #888 !important;
   cursor: not-allowed;
 }
+
+/* ─── Settings (menu-2) dropdown sections ─── */
+#menu-2 .collapsible-content .button { margin-top: 0.5rem; }
+#menu-2 .collapsible-header:focus-visible { outline: 2px solid #468a42; outline-offset: 2px; }
+/* Warning mark in a section title (visible even when the section is closed). */
+.sec-warn { color: #e65100; font-size: 0.9rem; margin-left: 4px; }
+.sec-warn-text { margin: 0 6px 8px 20px; color: #e65100; font-weight: 600; }
+/* Sub-heading inside one section (e.g. ESP / STM firmware). */
+.sub-h {
+  font-weight: 600; font-size: 0.8rem; color: #2e3b2e;
+  margin: 8px 0 4px; padding-bottom: 2px; border-bottom: 1px solid #e0e0e0;
+}
+
+/* Help icon of an open settings section: in the header row, just left of the
+   arrow (not 2.5rem down, where it hit content lines such as .sub-h). The
+   tooltip opens below the header, so it never covers the icon: covering it
+   made hover flip on/off (flicker). */
+#menu-2 .collapsible-header { padding-right: 2.6rem; box-sizing: border-box; }
+#menu-2 .collapsible-section.expanded .hi {
+  display: inline-block;
+  position: absolute;
+  top: 50%;
+  right: 1.6rem;
+  transform: translateY(-50%);
+  margin-top: -2px;
+}
+#menu-2 .collapsible-header .ht { top: 100%; right: 0; }
+/* Keep the tooltip open while the pointer moves onto it. */
+#menu-2 .ht:hover { display: block; }
+
+/* Warning icon in the header row, just before the menu icons (as in SwiGO):
+   shown while any settings warning is active (low RTC battery, open Access
+   Point). Click opens those sections. */
+.nav-warn {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  margin-right: 4px;
+  cursor: pointer;
+  animation: navWarnPulse 1.6s ease-in-out infinite;
+}
+/* The heading takes the free space, so the icon (when shown) and the menu always
+   pack together at the right, whether the icon is visible or not. */
+.v9-header-row > .wpg-heading { margin-right: auto; }
+.v9-header-row > .menu-bar { margin-left: 0 !important; }
+@keyframes navWarnPulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+@media (prefers-reduced-motion: reduce) { .nav-warn { animation: none; } }

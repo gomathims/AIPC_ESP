@@ -31,7 +31,7 @@ static bool bootPending = true;
 // ----------------------------------------------------------------------------
 static const char *evName(uint8_t ev) {
     switch (ev) {
-        case EV_BOOT:         return "Device restarted";
+        case EV_BOOT:         return "WiFi module restarted";
         case EV_R_MAIN:       return "R main relay";
         case EV_Y_MAIN:       return "Y main relay";
         case EV_B_MAIN:       return "B main relay";
@@ -44,7 +44,7 @@ static const char *evName(uint8_t ev) {
         case EV_OVERLOAD_R:   return "R phase overload";
         case EV_OVERLOAD_Y:   return "Y phase overload";
         case EV_OVERLOAD_B:   return "B phase overload";
-        case EV_STM_RESTART:  return "STM32 restarted";
+        case EV_STM_RESTART:  return "Main module restarted";
         case EV_UPS_MAIN:     return "UPS main relay";
         case EV_UPS_AUX:      return "UPS aux relay";
         case EV_OVERLOAD_INV: return "Inverter overload";

@@ -37,6 +37,13 @@
 
       <div class="v9-header-row" style="display:flex; align-items:center; justify-content:space-between; width:100%;">
         <h2 class="wpg-heading" style="display:block; flex-shrink:1; min-width:0;" id="switchNameText">Meter</h2>
+        <!-- One warning icon for any device alert (RTC coin battery low, AP open).
+             Sits in the header row just before the menu icons (same as SwiGO), so on
+             mobile it stays on the same line. Click opens the warned Settings sections. -->
+        <img src="images/alert0.svg" id="navWarn" class="nav-warn" alt="Device Warning"
+             role="button" tabindex="0" title="" style="display:none;"
+             onclick="openWarnings(event)"
+             onkeydown="if(event.key==='Enter'){openWarnings(event);}" />
         <nav class="menu-bar" id="menu-bar-nav"
              style="position:static; margin-left:auto; display:flex; flex-direction:row; box-shadow:none; width:auto; background:transparent; padding:0; gap:2px;">
           <div class="main_menu menu-1 active" onclick="showContent('menu-1')">
@@ -314,197 +321,223 @@
         </div>
 
         <!-- ============ SETTINGS ============ -->
+        <!-- Each section is a dropdown: click the header to open/close it.
+             Open/closed state is remembered per browser (initCollapsibleSections). -->
         <div class="other-settings-container padding-outer-2 content-div" id="menu-2" style="display:none;">
           <div class="other-settings gap-flex">
 
-            <!-- Device time -->
-            <div class="collapsible-section i-c-c gap-flex cn pd2">
-              <div class="hc pr"><h4 class="sh">Device Time</h4></div>
-              <p class="cn" style="margin:10px 1px 10px 20px;"><span id="rtcTime"></span></p>
-            </div>
-
-            <!-- RTC coin battery voltage (STM frame, readings "batt") -->
-            <div class="collapsible-section i-c-c gap-flex cn pd2">
-              <div class="hc pr">
-                <h4 class="sh">Coin Battery Voltage</h4>
+            <!-- Device time + RTC coin battery -->
+            <div class="collapsible-section collapsed i-c-c cn pd2" data-section-id="device-time">
+              <div class="hc pr collapsible-header">
+                <h4 class="sh">Device Time <span class="sec-warn" id="battWarnTitle" style="display:none;"
+                    title="RTC coin battery is low - replace it">&#9888;</span></h4>
                 <span class="hi" tabindex="0">i</span>
-                <span class="ht">Voltage of the RTC coin cell that keeps the device time when power is off.
-                  Shown in red below 1.5 V: replace the battery.</span>
+                <span class="ht">Time kept by the meter's RTC. The coin cell keeps the time when power is off.
+                  Battery voltage is shown in red below 1.5 V: replace the battery.</span>
               </div>
-              <p class="cn" style="margin:10px 1px 10px 20px;">
-                <span class="battery-chip" id="batteryChip" title="Coin battery voltage">
-                  <b class="bv" id="battV">0.0</b><span class="bu">/ 3.3 V</span>
-                </span>
-              </p>
+              <div class="collapsible-content">
+                <p class="cn" style="margin:6px 1px 8px 20px;"><span id="rtcTime"></span></p>
+                <p class="cn" style="margin:0 1px 8px 20px;">Coin battery:
+                  <span class="battery-chip" id="batteryChip" title="Coin battery voltage">
+                    <b class="bv" id="battV">0.0</b><span class="bu">/ 3.3 V</span>
+                  </span>
+                </p>
+                <p class="cn sec-warn-text" id="battWarnText" style="display:none;">
+                  &#9888; RTC coin battery is low. The device can lose its time during a power cut.
+                  Please replace the coin cell.</p>
+              </div>
             </div>
 
             <!-- WiFi settings + scan -->
-            <div class="wifi-settings collapsible-section i-c-c gap-flex cn pd2">
-              <div class="hc pr">
+            <div class="wifi-settings collapsible-section collapsed i-c-c cn pd2" data-section-id="wifi-settings">
+              <div class="hc pr collapsible-header">
                 <h4 class="sh">WiFi Settings</h4>
                 <span class="hi" tabindex="0">i</span>
                 <span class="ht">Connect the meter to your local WiFi to access this page from your network.
                   If WiFi is unavailable, the device falls back to its own Access Point.</span>
               </div>
-              <div class="cn" style="margin:10px 1px 10px 5px; font-style:italic;">
-                <span id="connectionDetails"></span>
-                <span id="wiFiDetails" style="display:block; margin-top:5px;"></span>
-                <span id="macDetails" style="display:block; margin-top:5px;"></span>
-              </div>
+              <div class="collapsible-content">
+                <div class="cn" style="margin:6px 1px 10px 5px; font-style:italic;">
+                  <span id="connectionDetails"></span>
+                  <span id="wiFiDetails" style="display:block; margin-top:5px;"></span>
+                  <span id="macDetails" style="display:block; margin-top:5px;"></span>
+                </div>
 
-              <div>
-                <p class="p-s pb2" title="WiFi SSID">WiFi SSID</p>
-                <input type="text" id="ssid" class="idB cn" maxlength="32" />
+                <div>
+                  <p class="p-s pb2" title="WiFi SSID">WiFi SSID</p>
+                  <input type="text" id="ssid" class="idB cn" maxlength="32" />
+                </div>
+                <div style="margin-top:6px;">
+                  <input type="button" class="cn button" value="Scan Networks" onclick="scanNetworks()" />
+                  <div id="scanList" style="margin:6px 0; font-size:.8rem;"></div>
+                </div>
+                <div class="pc">
+                  <p class="p-s pb2" title="Password">Password</p>
+                  <input type="password" id="pass" class="idB" maxlength="64" />
+                  <span class="view-password" onclick="viewPassword('pass')">
+                    <svg class="icon"><use href="#icon-eye"></use></svg>
+                  </span>
+                </div>
+                <div style="margin-top:8px;">
+                  <input type="button" id="submitWiFi" class="cn button" value="Save &amp; Connect" onclick="saveWifi()" />
+                  <input type="button" id="disconnectWiFi" class="cn button" value="Disconnect WiFi"
+                         onclick="disconnectWifi()" style="margin-left:6px;" />
+                </div>
+                <p id="wifiMsg" class="cn" style="min-height:16px;"></p>
               </div>
-              <div style="margin-top:6px;">
-                <input type="button" class="cn button" value="Scan Networks" onclick="scanNetworks()" />
-                <div id="scanList" style="margin:6px 0; font-size:.8rem;"></div>
-              </div>
-              <div class="pc">
-                <p class="p-s pb2" title="Password">Password</p>
-                <input type="password" id="pass" class="idB" maxlength="64" />
-                <span class="view-password" onclick="viewPassword('pass')">
-                  <svg class="icon"><use href="#icon-eye"></use></svg>
-                </span>
-              </div>
-              <div style="margin-top:8px;">
-                <input type="button" id="submitWiFi" class="cn button" value="Save &amp; Connect" onclick="saveWifi()" />
-                <input type="button" id="disconnectWiFi" class="cn button" value="Disconnect WiFi"
-                       onclick="disconnectWifi()" style="margin-left:6px;" />
-              </div>
-              <p id="wifiMsg" class="cn" style="min-height:16px;"></p>
             </div>
 
             <!-- Device name -->
-            <div class="wifi-settings collapsible-section i-c-c gap-flex cn pd2">
-              <div class="hc pr">
+            <div class="wifi-settings collapsible-section collapsed i-c-c cn pd2" data-section-id="device-name">
+              <div class="hc pr collapsible-header">
                 <h4 class="sh">Device Name</h4>
                 <span class="hi" tabindex="0">i</span>
                 <span class="ht">Name the device (4–20 chars). Sets the AP name (&lt;name&gt;_AP) and
                   the http://&lt;name&gt;.local address. Restart to fully apply.</span>
               </div>
-              <div class="deviceName">
-                <p class="p-s pb2">Device Name</p>
-                <input type="text" id="deviceName" class="idB" maxlength="20" minlength="4" />
+              <div class="collapsible-content">
+                <div class="deviceName">
+                  <p class="p-s pb2">Device Name</p>
+                  <input type="text" id="deviceName" class="idB" maxlength="20" minlength="4" />
+                </div>
+                <div><input type="button" class="cn button" value="Save" onclick="saveName()" /></div>
+                <p id="nameMsg" class="cn" style="min-height:16px;"></p>
               </div>
-              <div><input type="button" class="cn button" value="Save" onclick="saveName()" /></div>
-              <p id="nameMsg" class="cn" style="min-height:16px;"></p>
+            </div>
+
+            <!-- Device PIN -->
+            <div class="wifi-settings collapsible-section collapsed i-c-c cn pd2" data-section-id="device-pin">
+              <div class="hc pr collapsible-header">
+                <h4 class="sh">Device PIN</h4>
+                <span class="hi" tabindex="0">i</span>
+                <span class="ht">4-digit PIN used to unlock this page and to confirm changes.</span>
+              </div>
+              <div class="collapsible-content">
+                <div class="pc">
+                  <p class="p-s pb2" title="New PIN">New PIN</p>
+                  <input type="password" id="devicePin" class="input-div" maxlength="4" minlength="4" inputmode="numeric" />
+                  <span class="view-password" onclick="viewPassword('devicePin')">
+                    <svg class="icon"><use href="#icon-eye"></use></svg>
+                  </span>
+                </div>
+                <div><input type="button" class="cn button" value="Save" onclick="savePin()" /></div>
+                <p id="pinMsg" class="cn" style="min-height:16px;"></p>
+              </div>
             </div>
 
             <!-- AP password -->
-            <div class="wifi-settings collapsible-section i-c-c gap-flex cn pd2">
-              <div class="hc pr">
-                <h4 class="sh">Access Point Password</h4>
+            <div class="wifi-settings collapsible-section collapsed i-c-c cn pd2" data-section-id="ap-password">
+              <div class="hc pr collapsible-header">
+                <h4 class="sh">Access Point Password <span class="sec-warn" id="apWarnTitle" style="display:none;"
+                    title="Access Point has no password">&#9888;</span></h4>
                 <span class="hi" tabindex="0">i</span>
                 <span class="ht">Set a password (min 8 chars) for the device's own Access Point.
                   Leave blank to keep the AP open.</span>
               </div>
-              <div class="pc">
-                <p class="p-s pb2" title="AP Password">AP Password</p>
-                <input type="password" id="APPass" class="input-div" maxlength="63" />
-                <span class="view-password" onclick="viewPassword('APPass')">
-                  <svg class="icon"><use href="#icon-eye"></use></svg>
-                </span>
+              <div class="collapsible-content">
+                <p class="cn sec-warn-text" id="apWarnText" style="display:none;">
+                  &#9888; The device Access Point is open (no password). Please set one.</p>
+                <div class="pc">
+                  <p class="p-s pb2" title="AP Password">AP Password</p>
+                  <input type="password" id="APPass" class="input-div" maxlength="63" />
+                  <span class="view-password" onclick="viewPassword('APPass')">
+                    <svg class="icon"><use href="#icon-eye"></use></svg>
+                  </span>
+                </div>
+                <div><input type="button" class="cn button" value="Save" onclick="saveApPass()" /></div>
+                <p id="apMsg" class="cn" style="min-height:16px;"></p>
               </div>
-              <div><input type="button" class="cn button" value="Save" onclick="saveApPass()" /></div>
-              <p id="apMsg" class="cn" style="min-height:16px;"></p>
-            </div>
-
-            <!-- Device PIN -->
-            <div class="wifi-settings collapsible-section i-c-c gap-flex cn pd2">
-              <div class="hc pr">
-                <h4 class="sh">Device PIN</h4>
-                <span class="hi" tabindex="0">i</span>
-                <span class="ht">4-digit PIN used to unlock this page.</span>
-              </div>
-              <div class="pc">
-                <p class="p-s pb2" title="New PIN">New PIN</p>
-                <input type="password" id="devicePin" class="input-div" maxlength="4" minlength="4" inputmode="numeric" />
-                <span class="view-password" onclick="viewPassword('devicePin')">
-                  <svg class="icon"><use href="#icon-eye"></use></svg>
-                </span>
-              </div>
-              <div><input type="button" class="cn button" value="Save" onclick="savePin()" /></div>
-              <p id="pinMsg" class="cn" style="min-height:16px;"></p>
             </div>
 
             <!-- EVIQtech Cloud (MQTT) -->
-            <div class="collapsible-section i-c-c gap-flex cn pd2">
-              <div class="hc pr">
+            <div class="collapsible-section collapsed i-c-c cn pd2" data-section-id="cloud">
+              <div class="hc pr collapsible-header">
                 <h4 class="sh">EVIQtech Cloud</h4>
                 <span class="hi" tabindex="0">i</span>
                 <span class="ht">Enter your email to register this device to the EVIQtech cloud over MQTT.
                   The device must be connected to WiFi. You'll get an email with a link to activate your account,
                   after which the device syncs its live data to the cloud.</span>
               </div>
-              <p class="cn" id="cloudStatusText" style="font-style:italic; margin:6px 0;">—</p>
-              <div id="cloudEmailDiv">
-                <p class="p-s pb2" title="Email Address">Email Address</p>
-                <input type="email" id="clEmail" class="idB" maxlength="120" />
-                <div style="margin-top:8px;">
-                  <input type="button" class="cn button" value="Connect to Cloud" onclick="connectCloud()" />
+              <div class="collapsible-content">
+                <p class="cn" id="cloudStatusText" style="font-style:italic; margin:6px 0;">—</p>
+                <div id="cloudEmailDiv">
+                  <p class="p-s pb2" title="Email Address">Email Address</p>
+                  <input type="email" id="clEmail" class="idB" maxlength="120" />
+                  <div style="margin-top:8px;">
+                    <input type="button" class="cn button" value="Connect to Cloud" onclick="connectCloud()" />
+                  </div>
                 </div>
+                <div id="cloudStatusDiv" style="display:none; margin-top:8px;">
+                  <input type="button" class="cn button" value="Disconnect Cloud" onclick="disconnectCloud()" />
+                </div>
+                <p id="cloudMsg" class="cn" style="min-height:16px;"></p>
               </div>
-              <div id="cloudStatusDiv" style="display:none; margin-top:8px;">
-                <input type="button" class="cn button" value="Disconnect Cloud" onclick="disconnectCloud()" />
-              </div>
-              <p id="cloudMsg" class="cn" style="min-height:16px;"></p>
             </div>
 
-            <!-- Firmware update -->
-            <div class="collapsible-section i-c-c gap-flex cn pd2">
-              <div class="hc pr">
+            <!-- Firmware update: WiFi module (ESP8266) and Main module (STM32).
+                 User-facing text says only "WiFi module" / "Main module". -->
+            <div class="collapsible-section collapsed i-c-c cn pd2" data-section-id="firmware-update">
+              <div class="hc pr collapsible-header">
                 <h4 class="sh">Firmware Update</h4>
                 <span class="hi" tabindex="0">i</span>
-                <span class="ht">Upload a new firmware .bin to update the device. Do not power off during update.</span>
+                <span class="ht">WiFi module: upload its .bin file, the WiFi module restarts afterwards.
+                  Main module: upload its .bin file, only the main module restarts and metering stops
+                  for the duration. Do not power off during an update.</span>
               </div>
-              <p class="cn">Current Version: <span id="firmwareVersion">v##VERSION##</span></p>
-              <form name="uploadForm" id="uploadForm" method="POST" action="/updateSystem"
-                    enctype="multipart/form-data" onsubmit="return firmwareUpdate(event)">
-                <label for="firmware" class="pb2">Firmware (.bin):</label><br />
-                <input type="file" name="firmware" id="firmware" accept=".bin" /><br /><br />
-                <input type="submit" class="cn button" value="Update Firmware" />
-              </form>
-              <p id="otaMsg" class="cn" style="min-height:16px;"></p>
+              <div class="collapsible-content">
+                <p class="sub-h">WiFi module</p>
+                <p class="cn">Current Version: <span id="firmwareVersion">v##VERSION##</span></p>
+                <form name="uploadForm" id="uploadForm" method="POST" action="/updateSystem"
+                      enctype="multipart/form-data" onsubmit="return firmwareUpdate(event)">
+                  <label for="firmware" class="pb2">Firmware (.bin):</label><br />
+                  <input type="file" name="firmware" id="firmware" accept=".bin" /><br />
+                  <input type="submit" class="cn button" value="Update Firmware" />
+                </form>
+                <p id="otaMsg" class="cn" style="min-height:16px;"></p>
+
+                <p class="sub-h">Main module</p>
+                <form name="stmUploadForm" id="stmUploadForm" method="POST" action="/updateSTM32"
+                      enctype="multipart/form-data" onsubmit="return stm32Update(event)">
+                  <label for="stmFirmware" class="pb2">Firmware (.bin):</label><br />
+                  <input type="file" name="firmware" id="stmFirmware" accept=".bin" /><br />
+                  <input type="submit" class="cn button" value="Update" />
+                </form>
+                <p id="stmOtaMsg" class="cn" style="min-height:16px;"></p>
+              </div>
             </div>
 
-            <!-- Meter front-end (STM32) firmware update -->
-            <div class="collapsible-section i-c-c gap-flex cn pd2">
-              <div class="hc pr">
-                <h4 class="sh">STM Firmware update</h4>
+            <!-- Logs & energy -->
+            <div class="collapsible-section collapsed i-c-c cn pd2" data-section-id="logs">
+              <div class="hc pr collapsible-header">
+                <h4 class="sh">Logs &amp; Energy</h4>
                 <span class="hi" tabindex="0">i</span>
-                <span class="ht">Upload a new STM32 .bin. The front-end reboots into its bootloader and is
-                  reflashed over UART. Metering stops for the duration. Do not power off during update.</span>
+                <span class="ht">Clear Logs deletes all event log records. Reset Cumulative Energy sets
+                  L1, L2, L3 and Inverter to 0 kWh. Neither can be undone.</span>
               </div>
-              <form name="stmUploadForm" id="stmUploadForm" method="POST" action="/updateSTM32"
-                    enctype="multipart/form-data" onsubmit="return stm32Update(event)">
-                <label for="stmFirmware" class="pb2">STM32 Firmware (.bin):</label><br />
-                <input type="file" name="firmware" id="stmFirmware" accept=".bin" /><br /><br />
-                <input type="submit" class="cn button" value="1. Send to Front-End" />
-              </form>
-              <div class="pd2">
-                <input type="button" class="cn button" value="2. Install &amp; Restart"
-                       onclick="stm32Apply()" />
+              <div class="collapsible-content">
+                <div>
+                  <input type="button" class="cn button" value="Clear Logs" onclick="clearLogsSettings()" />
+                </div>
+                <div>
+                  <input type="button" class="cn button" value="Reset Cumulative Energy" onclick="resetEnergy()" />
+                </div>
+                <p id="energyMsg" class="cn" style="min-height:16px;"></p>
               </div>
-              <p id="stmOtaMsg" class="cn" style="min-height:16px;"></p>
             </div>
 
-            <!-- Reset cumulative energy -->
-            <div class="collapsible-section i-c-c gap-flex cn pd2">
-              <div class="hc pr">
-                <h4 class="sh">Reset Cumulative Energy</h4>
+            <!-- Restart / session -->
+            <div class="collapsible-section collapsed i-c-c cn pd2" data-section-id="restart-device">
+              <div class="hc pr collapsible-header">
+                <h4 class="sh">Restart &amp; Logout</h4>
                 <span class="hi" tabindex="0">i</span>
-                <span class="ht">Sets the cumulative energy of L1, L2, L3 and Inverter to 0 kWh.
-                  Counting starts again from zero. This cannot be undone.</span>
+                <span class="ht">Restart Device reboots the WiFi module; the page reloads
+                  after about 15 seconds. Logout ends this browser session.</span>
               </div>
-              <div><input type="button" class="cn button" value="Reset Energy" onclick="resetEnergy()" /></div>
-              <p id="energyMsg" class="cn" style="min-height:16px;"></p>
-            </div>
-
-            <!-- Logout -->
-            <div class="collapsible-section i-c-c gap-flex cn pd2">
-              <div class="hc pr"><h4 class="sh">Session</h4></div>
-              <div><input type="button" class="cn button" value="Logout" onclick="logout()" /></div>
+              <div class="collapsible-content">
+                <div><input type="button" class="cn button" value="Restart Device" onclick="restartDevice()" /></div>
+                <div><input type="button" class="cn button" value="Logout" onclick="logout()" /></div>
+                <p id="restartMsg" class="cn" style="min-height:16px;"></p>
+              </div>
             </div>
 
           </div>

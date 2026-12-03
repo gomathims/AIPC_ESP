@@ -18,6 +18,6 @@
 // traffic (stays white) and its SDO output corrupts flash reads (ESP crashes).
 
 void initDisplay();      // call once in setup(); runs a short colour self-test.
-void serviceDisplay();   // call from loop(); redraws changed values ~2x per second.
+void serviceDisplay();   // call from loop(); repaints every 5 s, or at once on a changeover.
 
 #endif // TFT_DISPLAY_H

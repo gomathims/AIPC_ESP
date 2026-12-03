@@ -10,11 +10,12 @@ const char *stmOtaResultName(StmOtaResult r) {
     switch (r) {
         case STM_OTA_OK:          return "OK";
         case STM_OTA_NO_FILE:     return "no firmware staged";
-        case STM_OTA_NO_READY:    return "STM32 did not answer the update request";
+        // Shown to the user on the Settings page: say "main module", not STM32.
+        case STM_OTA_NO_READY:    return "Main module did not answer the update request";
         case STM_OTA_READ_FAILED: return "could not read staged image";
-        case STM_OTA_SEND_FAILED: return "transfer stalled - STM32 stopped acknowledging";
-        case STM_OTA_REJECTED:    return "STM32 rejected the image";
-        case STM_OTA_NO_RESTART:  return "STM32 did not restart after apply";
+        case STM_OTA_SEND_FAILED: return "transfer stalled - main module stopped acknowledging";
+        case STM_OTA_REJECTED:    return "Main module rejected the image";
+        case STM_OTA_NO_RESTART:  return "Main module did not restart after apply";
         case STM_OTA_BAD_IMAGE:   return "firmware built for the wrong address";
     }
     return "unknown";
@@ -251,7 +252,7 @@ StmOtaResult stmOtaApply() {
     // transfer failed, or it has reset since) — it will not swap banks then.
     if (waitForVerdict(STM_UPD_READY_TIMEOUT_MS) != STM_UPD_DONE_OK) {
         snprintf(stmOtaMessage, sizeof(stmOtaMessage),
-                 "front-end refused the install (no verified image staged)");
+                 "main module refused the install (no verified image staged)");
         stmOtaInProgress = false;
         return STM_OTA_REJECTED;
     }
@@ -266,7 +267,7 @@ StmOtaResult stmOtaApply() {
         if (b < 0) { yield(); continue; }
         match = (b == (int)(uint8_t)marker[match]) ? (match + 1) : 0;
         if (match == 3) {
-            snprintf(stmOtaMessage, sizeof(stmOtaMessage), "applied - front-end restarted");
+            snprintf(stmOtaMessage, sizeof(stmOtaMessage), "applied - main module restarted");
             stmOtaInProgress = false;
             return STM_OTA_OK;
         }

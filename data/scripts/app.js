@@ -60,7 +60,9 @@ function applyReadings(d) {
   $("systemTime").textContent = t;
   if ($("rtcTime")) $("rtcTime").textContent = t;
   if ($("battV")) $("battV").textContent = n1(d.batt);
-  if ($("batteryChip")) $("batteryChip").classList.toggle("low", Number(d.batt) < 1.5);
+  var battLow = Number(d.batt) < 1.5;
+  if ($("batteryChip")) $("batteryChip").classList.toggle("low", battLow);
+  showWarn("battWarnTitle", "battWarnText", battLow);
 
   // Power-flow arrows (relayStatus bits 0-9) and the UPS aux badge (bit 10).
   drawFlows(Number(d.relayStatus) || 0);
@@ -215,6 +217,85 @@ function applyWiFiStatus(s) {
     $("wiFiDetails").textContent = "Enter your WiFi below to connect to your home network.";
   }
   if (s.mac) $("macDetails").textContent = "Device MAC address: " + s.mac;
+  if (typeof s.apSecured === "boolean") showWarn("apWarnTitle", "apWarnText", !s.apSecured);
+}
+
+// Warning mark in a settings section title (+ its explanation inside the section),
+// mirrored as one mark before the Home tab icon while any warning is active.
+var WARNINGS = {
+  battWarnTitle: { section: "device-time", text: "RTC coin battery is low - replace it" },
+  apWarnTitle:   { section: "ap-password", text: "Access Point has no password" }
+};
+var activeWarn = {};
+function showWarn(titleId, textId, on) {
+  if ($(titleId)) $(titleId).style.display = on ? "" : "none";
+  if ($(textId)) $(textId).style.display = on ? "" : "none";
+  if (!!activeWarn[titleId] === on) return;
+  activeWarn[titleId] = on;
+  var list = [];
+  for (var k in WARNINGS) if (activeWarn[k]) list.push(WARNINGS[k].text);
+  var nav = $("navWarn");
+  if (!nav) return;
+  nav.style.display = list.length ? "" : "none";
+  nav.title = list.length ? "Warning:\n- " + list.join("\n- ") + "\n(click to open Settings)" : "";
+}
+
+// Click on the Home tab warning: go to Settings with the warned sections open.
+function openWarnings(e) {
+  if (e) e.stopPropagation();   // don't also run the Home tab's own click
+  showContent("menu-2");
+  var first = null;
+  for (var k in WARNINGS) {
+    if (!activeWarn[k]) continue;
+    var sec = document.querySelector('#menu-2 [data-section-id="' + WARNINGS[k].section + '"]');
+    if (!sec) continue;
+    if (!sec.classList.contains("expanded")) {
+      var head = sec.querySelector(".collapsible-header");
+      if (head) head.click();   // same path as a user click, so the state is saved
+    }
+    if (!first) first = sec;
+  }
+  if (first && first.scrollIntoView) first.scrollIntoView({ behavior: "smooth", block: "center" });
+}
+
+// ---------- settings dropdown sections ----------
+// Click (or Enter/Space on) a section header to open/close it. Which sections are
+// open is remembered in this browser only; it falls back to all closed.
+var COLLAPSE_KEY = "aipcSettingsOpen";
+function initCollapsibleSections() {
+  var root = $("menu-2");
+  if (!root) return;
+  var open = {};
+  try { open = JSON.parse(localStorage.getItem(COLLAPSE_KEY) || "{}") || {}; } catch (e) { open = {}; }
+
+  var sections = root.querySelectorAll(".collapsible-section");
+  Array.prototype.forEach.call(sections, function (sec) {
+    var id = sec.getAttribute("data-section-id");
+    var head = sec.querySelector(".collapsible-header");
+    if (!head) return;
+    head.setAttribute("role", "button");
+    head.setAttribute("tabindex", "0");
+
+    function set(isOpen) {
+      sec.classList.toggle("expanded", isOpen);
+      sec.classList.toggle("collapsed", !isOpen);
+      head.setAttribute("aria-expanded", isOpen ? "true" : "false");
+    }
+    set(!!open[id]);
+
+    function toggle(e) {
+      // The "i" help icon and its tooltip sit in the header: don't toggle on them.
+      if (e.target.closest(".hi") || e.target.closest(".ht")) return;
+      var isOpen = !sec.classList.contains("expanded");
+      set(isOpen);
+      open[id] = isOpen;
+      try { localStorage.setItem(COLLAPSE_KEY, JSON.stringify(open)); } catch (err) {}
+    }
+    head.addEventListener("click", toggle);
+    head.addEventListener("keydown", function (e) {
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(e); }
+    });
+  });
 }
 
 // ---------- wifi scan ----------
@@ -285,6 +366,19 @@ function disconnectWifi() {
 function resetEnergy() {
   if (!confirm("Reset the cumulative energy of all phases to 0? This cannot be undone.")) return;
   postWithPin("/api/resetEnergy", {}, "energyMsg", "Cumulative energy reset to 0.");
+}
+function clearLogsSettings() {
+  if (!confirm("Clear all event logs? This cannot be undone.")) return;
+  postWithPin("/api/clearLogs", {}, "energyMsg", "Logs cleared.", function () {
+    if (typeof loadHomeLog === "function") loadHomeLog();
+  });
+}
+function restartDevice() {
+  if (!confirm("Restart the device now?")) return;
+  postWithPin("/api/restart", {}, "restartMsg", "Restarting…", function () {
+    setMsg("restartMsg", "Restarting… the page reloads in about 15 seconds.", true);
+    setTimeout(function () { window.location.href = "/"; }, 15000);
+  });
 }
 function logout() {
   var pin = window.prompt("Enter your device PIN to log out:");
@@ -488,54 +582,46 @@ function firmwareUpdate(e) {
 }
 
 // ---------- STM32 front-end OTA ----------
-// Unlike the ESP update, the device does NOT reboot afterwards — only the STM32
-// does — so on success we just report and let metering resume.
+// One button does both stages with one PIN: push the image to the front-end
+// (staged in its bank 2), then install it (bootloader copies bank 2 over the
+// application and restarts). Only the STM32 restarts, not the ESP.
 function stm32Update(e) {
   e.preventDefault();
   var f = $("stmFirmware").files[0];
   if (!f) { setMsg("stmOtaMsg", "Choose a .bin file.", false); return false; }
-  var pin = window.prompt("Enter your device PIN to update the front-end:");
+  if (!window.confirm("Update the main module firmware?\n\nMetering stops while it is flashed and restarted. Do not power off.")) return false;
+  var pin = window.prompt("Enter your device PIN to update the main module:");
   if (pin === null) return false;
   if (!/^\d{4}$/.test(pin)) { setMsg("stmOtaMsg", "Enter your 4-digit PIN.", false); return false; }
-  setMsg("stmOtaMsg", "Uploading, then flashing front-end… this can take a minute.", true);
+  var q = "?authPin=" + encodeURIComponent(pin);
+  setMsg("stmOtaMsg", "Step 1/2: sending firmware to the main module… this can take a minute.", true);
   var fd = new FormData();
   fd.append("firmware", f);
-  fetch("/updateSTM32?authPin=" + encodeURIComponent(pin), { method: "POST", body: fd })
+  fetch("/updateSTM32" + q, { method: "POST", body: fd })
     .then(guard)
     .then(function (r) { return r.text().then(function (t) {
-      if (r.ok) { setMsg("stmOtaMsg", "Sent. Press \"Install & Restart\" to apply it.", true); }
-      else { setMsg("stmOtaMsg", t || "Front-end update failed.", false); }
+      if (!r.ok) { setMsg("stmOtaMsg", t || "Sending to the main module failed.", false); return; }
+      setMsg("stmOtaMsg", "Step 2/2: installing… the main module is restarting.", true);
+      return fetch("/applySTM32" + q, { method: "POST" })
+        .then(guard)
+        .then(function (r2) { return r2.text().then(function (t2) {
+          if (r2.ok) { setMsg("stmOtaMsg", "Update complete. Main module restarted.", true); }
+          else { setMsg("stmOtaMsg", t2 || "Install failed.", false); }
+        }); }, function () { setMsg("stmOtaMsg", "Install request failed.", false); });
     }); })
     .catch(function () { setMsg("stmOtaMsg", "Upload failed.", false); });
   return false;
 }
 
-// Stage 2: install the staged image. The front-end reboots into its bootloader,
-// copies bank 2 over the application, and restarts.
-function stm32Apply() {
-  if (!window.confirm("Install the firmware already sent to the front-end?\n\nMetering stops for a few seconds while it restarts.")) return;
-  var pin = window.prompt("Enter your device PIN to install:");
-  if (pin === null) return;
-  if (!/^\d{4}$/.test(pin)) { setMsg("stmOtaMsg", "Enter your 4-digit PIN.", false); return; }
-  setMsg("stmOtaMsg", "Installing… front-end is restarting.", true);
-  fetch("/applySTM32?authPin=" + encodeURIComponent(pin), { method: "POST" })
-    .then(guard)
-    .then(function (r) { return r.text().then(function (t) {
-      if (r.ok) { setMsg("stmOtaMsg", "Installed. Front-end restarted.", true); }
-      else { setMsg("stmOtaMsg", t || "Install failed.", false); }
-    }); })
-    .catch(function () { setMsg("stmOtaMsg", "Install request failed.", false); });
-}
-
 // ---------- event log ----------
 // Codes match event_log.h (MeterEvent).
 var EV_MSG = {
-  0: "Device restarted",
+  0: "WiFi module restarted",
   1: "R main relay", 2: "Y main relay", 3: "B main relay",
   4: "Y-R aux relay", 5: "B-R aux relay", 6: "R-Y aux relay",
   7: "B-Y aux relay", 8: "R-B aux relay", 9: "Y-B aux relay",
   10: "R phase overload", 11: "Y phase overload", 12: "B phase overload",
-  13: "STM32 restarted",
+  13: "Main module restarted",
   14: "UPS main relay", 15: "UPS aux relay", 16: "Inverter overload",
   17: "UPS excess power"
 };
@@ -582,18 +668,30 @@ function renderLogTable(logs, limit) {
   return html;
 }
 
-var logBusy = false;
+// Home tab shows the newest HOME_LOG_N events through the paged API: one small
+// reply (~3 KB) instead of the old 150-record one, which could fail on the ESP
+// right after login while the page, WebSocket and protection load at the same time.
+// A failed load is retried quickly and says so, instead of leaving "—" forever.
+var HOME_LOG_N = 50;
+var logBusy = false, logRetry = null, logLoadedOnce = false;
 function loadHomeLog() {
   var box = $("homeLog");
   if (!box || logBusy) return;
   logBusy = true;
-  fetch("/api/getLogs").then(guard)
-    .then(function (r) { return r.json(); })
+  if (logRetry) { clearTimeout(logRetry); logRetry = null; }
+  fetch("/api/getLogs?page=0&size=" + HOME_LOG_N, { cache: "no-store" }).then(guard)
+    .then(function (r) { if (!r.ok) throw new Error("http " + r.status); return r.json(); })
     .then(function (res) {
       var logs = res.logs || [];
       box.innerHTML = logs.length ? renderLogTable(logs, 0) : "No events logged yet.";
+      logLoadedOnce = true;
     })
-    .catch(function () {})
+    .catch(function (err) {
+      if (err && err.message === "unauth") return;
+      // Keep the last good table; only replace the "—" placeholder.
+      if (!logLoadedOnce) box.textContent = "Loading events… (retrying)";
+      logRetry = setTimeout(loadHomeLog, 2000);
+    })
     .then(function () { logBusy = false; });
 }
 
@@ -602,9 +700,12 @@ function tabVisible(id) { var el = $(id); return !!el && el.style.display !== "n
 // ---------- boot ----------
 window.addEventListener("load", function () {
   showContent("menu-1");
+  initCollapsibleSections();
   connectLive();     // readings + WiFi/cloud status pushed over the WebSocket
   loadHomeLog();     // log + protection over the HTTP API
-  loadProtection();
+  // Protection is only shown on its own tab (which reloads it on open), so don't
+  // compete with the log request in the busy first second after login.
+  setTimeout(loadProtection, 1500);
   // Refresh only the tab being looked at, so the device isn't loaded needlessly.
   setInterval(function () { if (tabVisible("menu-1")) loadHomeLog(); }, 10000);
   setInterval(function () { if (tabVisible("menu-3")) loadProtection(); }, 3000);

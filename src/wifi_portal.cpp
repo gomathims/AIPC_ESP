@@ -292,6 +292,7 @@ String portalWiFiStatusJson() {
     doc["apActive"] = (m == WIFI_AP || m == WIFI_AP_STA);
     doc["apSSID"] = apName();
     doc["apIP"] = WiFi.softAPIP().toString();
+    doc["apSecured"] = (strlen(apPassword) >= 8);
     doc["mac"] = WiFi.macAddress();
     doc["mdns"] = String(deviceName) + ".local";
 
@@ -402,6 +403,17 @@ static void onResetEnergy() {
     resetCumulativeEnergy();
     wsPushReadingsNow();   // show the zeroed totals on the dashboard straight away
     server.send(200, "text/plain", "Cumulative energy reset to 0.");
+}
+
+// Restart the ESP (not the STM). Deferred like the OTA reboot so the reply gets out.
+static void onRestart() {
+    if (!requireAuth()) return;
+    JsonDocument doc; if (!readJsonBody(doc)) return;
+    if (!verifyDevicePin(doc["authPin"] | "")) { server.send(403, "text/plain", "Incorrect PIN"); return; }
+    server.sendHeader("Connection", "close");
+    server.send(200, "text/plain", "Restarting…");
+    otaRebootPending = true;
+    otaRebootAt = millis();
 }
 
 static void onSetProtection() {
@@ -566,6 +578,7 @@ static void registerRoutes() {
     server.on("/api/clearLogs", HTTP_POST, onClearLogs);
     server.on("/api/setProtection", HTTP_POST, onSetProtection);
     server.on("/api/resetEnergy", HTTP_POST, onResetEnergy);
+    server.on("/api/restart", HTTP_POST, onRestart);
     server.on("/api/connectCloud", HTTP_POST, onConnectCloud);
     server.on("/api/pauseCloud", HTTP_POST, onPauseCloud);
     server.on("/api/login", HTTP_POST, onLogin);
