@@ -27,7 +27,7 @@ static uint8_t liveCount = 0;
 static unsigned long lastReadings = 0, lastWifiCheck = 0,
                      lastCloudCheck = 0, lastAuthCheck = 0;
 static uint16_t lastRelaySent = 0;   // relayStatus in the last readings push
-static uint8_t lastAlarmSent = 0;    // stmAlarm in the last readings push
+static uint16_t lastAlarmSent = 0;    // stmAlarm in the last readings push
 static bool forceReadings = false;   // set by wsPushReadingsNow()
 static String lastWifiJson, lastCloudJson;
 
@@ -111,7 +111,7 @@ void serviceWsEvents() {
 
     // Live readings: immediately when the relay state or an alarm changes, otherwise every 3 s.
     uint16_t rs = relayStatus;
-    uint8_t al = stmAlarm;
+    uint16_t al = stmAlarm;
     if (forceReadings || rs != lastRelaySent || al != lastAlarmSent ||
         now - lastReadings >= WS_READINGS_PERIOD_MS) {
         forceReadings = false;

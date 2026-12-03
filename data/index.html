@@ -118,6 +118,7 @@
             <div class="home-top-row">
               <div id="systemTime" style="flex:1; text-align:center; font-size:.78rem; color:#777;">—</div>            </div>
 
+            <div id="sysAlarm" style="display:none; background:#d32f2f; color:#fff; font-size:.72rem; font-weight:700; text-align:center; border-radius:6px; padding:4px 6px; margin:3px 0;"></div>
             <svg class="flow-svg" viewBox="0 0 400 269" role="img" aria-label="Power flow: supply lines to outputs">
               <defs>
                 <marker id="ah0" viewBox="0 0 8 8" refX="0" refY="4" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#c62828"/></marker>
@@ -128,7 +129,7 @@
               <!-- Supply boxes (L1 L2 L3 Inverter) with all readings, plus a tap line + bar below -->
               <rect id="bx1" class="bx" x="6" y="4" width="88" height="172" rx="7" fill="#ffebee" stroke="#ef9a9a"/>
               <text x="50" y="20" class="fl-name" fill="#c62828">L1</text>
-              <g id="al1" class="alm off"><rect x="10" y="8" width="80" height="17" rx="4"/><text x="50" y="20">L1 OVERLOAD</text></g>
+              <g id="al1" class="alm off"><rect x="10" y="8" width="80" height="17" rx="4"/><text x="50" y="20" id="al1t">L1 OVERLOAD</text></g>
               <text x="50" y="36" class="fl-lbl">Voltage</text>
               <text x="50" y="51"><tspan class="fl-rv" id="v1">0</tspan><tspan class="fl-unit"> V</tspan></text>
               <text x="50" y="66" class="fl-lbl">Current</text>
@@ -143,7 +144,7 @@
               <line x1="16" y1="182" x2="84" y2="182" stroke="#c62828" stroke-width="3" stroke-linecap="round"/>
               <rect id="bx2" class="bx" x="106" y="4" width="88" height="172" rx="7" fill="#fffde7" stroke="#ffe082"/>
               <text x="150" y="20" class="fl-name" fill="#f57f17">L2</text>
-              <g id="al2" class="alm off"><rect x="110" y="8" width="80" height="17" rx="4"/><text x="150" y="20">L2 OVERLOAD</text></g>
+              <g id="al2" class="alm off"><rect x="110" y="8" width="80" height="17" rx="4"/><text x="150" y="20" id="al2t">L2 OVERLOAD</text></g>
               <text x="150" y="36" class="fl-lbl">Voltage</text>
               <text x="150" y="51"><tspan class="fl-rv" id="v2">0</tspan><tspan class="fl-unit"> V</tspan></text>
               <text x="150" y="66" class="fl-lbl">Current</text>
@@ -158,7 +159,7 @@
               <line x1="116" y1="182" x2="184" y2="182" stroke="#f57f17" stroke-width="3" stroke-linecap="round"/>
               <rect id="bx3" class="bx" x="206" y="4" width="88" height="172" rx="7" fill="#e3f2fd" stroke="#90caf9"/>
               <text x="250" y="20" class="fl-name" fill="#1565c0">L3</text>
-              <g id="al3" class="alm off"><rect x="210" y="8" width="80" height="17" rx="4"/><text x="250" y="20">L3 OVERLOAD</text></g>
+              <g id="al3" class="alm off"><rect x="210" y="8" width="80" height="17" rx="4"/><text x="250" y="20" id="al3t">L3 OVERLOAD</text></g>
               <text x="250" y="36" class="fl-lbl">Voltage</text>
               <text x="250" y="51"><tspan class="fl-rv" id="v3">0</tspan><tspan class="fl-unit"> V</tspan></text>
               <text x="250" y="66" class="fl-lbl">Current</text>

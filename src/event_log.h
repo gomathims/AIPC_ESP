@@ -32,12 +32,23 @@ enum MeterEvent : uint8_t {
     EV_UPS_AUX = 15,      // UPS aux relay
     EV_OVERLOAD_INV = 16, // Inverter (UPS) overload
     EV_OVERPOWER_INV = 17,// Inverter (UPS) excess power consumption
+    // Overload while a line was also feeding another output: the STM drops that aux relay.
+    EV_OVERLOAD_RY = 18,  // R line feeding Y output
+    EV_OVERLOAD_RB = 19,  // R line feeding B output
+    EV_OVERLOAD_YR = 20,  // Y line feeding R output
+    EV_OVERLOAD_YB = 21,  // Y line feeding B output
+    EV_OVERLOAD_BY = 22,  // B line feeding Y output
+    EV_OVERLOAD_BR = 23,  // B line feeding R output
+    EV_NO_CHANGEOVER = 24,// healthy lines cannot take the failed line's load
+    EV_INV_NO_CAPACITY = 25,// inverter cannot take the load (over its power limit)
+    EV_OVERLOAD_CLEARED = 26,// every overload / over-power bit (11-21) back to 0 (STM reset buttons)
 };
 
 // STM32 event-flag bit -> event code. Bits 0-8 relays, 9-10 UPS relays,
-// 11-14 overloads (R, Y, B, Inverter), 15 = UPS excess power,
-// 16 = one-shot "STM32 restarted" pulse.
-#define STM_EV_RESTART_BIT 16
+// 11 R, 12 R-Y, 13 R-B, 14 Y, 15 Y-R, 16 Y-B, 17 B, 18 B-Y, 19 B-R overloads,
+// 20 inverter overload, 21 inverter excess power, 22 changeover not possible,
+// 23 inverter cannot take the load, 24-30 unused, 31 = one-shot "STM32 restarted" pulse.
+#define STM_EV_RESTART_BIT 31
 
 void initEventLog();        // mount LittleFS. Call once in setup().
 void serviceEventLog();     // append the deferred boot record once the clock is set. Call from loop().

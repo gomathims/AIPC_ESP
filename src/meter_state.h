@@ -38,9 +38,10 @@ extern uint8_t contactorStatus;
 // 3 R->Y aux, 4 Y->R aux, 5 Y->B aux, 6 B->Y aux, 7 R->B aux, 8 B->R aux, 9 UPS main, 10 UPS aux.
 extern volatile uint16 relayStatus;
 
-// Active protection alarms from the STM32 event flag (bits 11..15), 1 = present:
-//   bit0 R overload, bit1 Y overload, bit2 B overload, bit3 Inverter overload,
-//   bit4 Inverter (UPS) over power. Updated on every STM event frame (0xEE).
-extern volatile uint8_t stmAlarm;
+// Active protection alarms from the STM32 event flag (bits 11..23), 1 = present:
+//   overloads: bit0 R, 1 R-Y, 2 R-B, 3 Y, 4 Y-R, 5 Y-B, 6 B, 7 B-Y, 8 B-R, 9 Inverter,
+//   bit10 Inverter over power, bit11 changeover not possible, bit12 inverter cannot
+//   take the load. Updated on every STM event frame (0xEE).
+extern volatile uint16_t stmAlarm;
 
 #endif // METER_STATE_H

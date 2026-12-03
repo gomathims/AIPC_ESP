@@ -41,14 +41,23 @@ static const char *evName(uint8_t ev) {
         case EV_BY_AUX:       return "B-Y aux relay";
         case EV_RB_AUX:       return "R-B aux relay";
         case EV_YB_AUX:       return "Y-B aux relay";
-        case EV_OVERLOAD_R:   return "R phase overload";
-        case EV_OVERLOAD_Y:   return "Y phase overload";
-        case EV_OVERLOAD_B:   return "B phase overload";
+        case EV_OVERLOAD_R:   return "R phase overload: R main relay tripped";
+        case EV_OVERLOAD_Y:   return "Y phase overload: Y main relay tripped";
+        case EV_OVERLOAD_B:   return "B phase overload: B main relay tripped";
         case EV_STM_RESTART:  return "Main module restarted";
         case EV_UPS_MAIN:     return "UPS main relay";
         case EV_UPS_AUX:      return "UPS aux relay";
-        case EV_OVERLOAD_INV: return "Inverter overload";
-        case EV_OVERPOWER_INV: return "UPS excess power";
+        case EV_OVERLOAD_INV: return "Inverter overload: inverter tripped";
+        case EV_OVERPOWER_INV: return "Inverter over power: inverter tripped";
+        case EV_OVERLOAD_RY:  return "R phase overload: load reduced, R-Y aux relay tripped";
+        case EV_OVERLOAD_RB:  return "R phase overload: load reduced, R-B aux relay tripped";
+        case EV_OVERLOAD_YR:  return "Y phase overload: load reduced, Y-R aux relay tripped";
+        case EV_OVERLOAD_YB:  return "Y phase overload: load reduced, Y-B aux relay tripped";
+        case EV_OVERLOAD_BY:  return "B phase overload: load reduced, B-Y aux relay tripped";
+        case EV_OVERLOAD_BR:  return "B phase overload: load reduced, B-R aux relay tripped";
+        case EV_NO_CHANGEOVER: return "Changeover not possible";
+        case EV_OVERLOAD_CLEARED: return "Overload fault cleared";
+        case EV_INV_NO_CAPACITY: return "Inverter cannot take load";
         default:              return "Event";
     }
 }

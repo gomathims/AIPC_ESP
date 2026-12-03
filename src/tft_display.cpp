@@ -296,17 +296,24 @@ static int8_t netState() {
 }
 
 // ---- Static frame -------------------------------------------------------------
-static void drawTileFrame(int t) {
+// Title bar and border of a tile, in the line colour with the line name.
+static void drawTileBar(int t) {
     int16_t x = TILE_X[t];
     uint16_t c = LINE_COLOR[t];
-    tft.fillRoundRect(x, TILE_Y, TILE_W, TILE_H, 5, COL_PANEL);
     tft.drawRoundRect(x, TILE_Y, TILE_W, TILE_H, 5, c);
     tft.fillRoundRect(x, TILE_Y, TILE_W, TBAR_H, 5, c);
     tft.fillRect(x, TILE_Y + TBAR_H - 5, TILE_W, 5, c);    // square off the bar's bottom
+    tft.setFont();
     tft.setTextSize(2);
     tft.setTextColor(COL_BG, c);
     tft.setCursor(x + (TILE_W - 24) / 2, TILE_Y + 2);
     tft.print(LINE_NAME[t]);
+}
+
+static void drawTileFrame(int t) {
+    int16_t x = TILE_X[t];
+    tft.fillRoundRect(x, TILE_Y, TILE_W, TILE_H, 5, COL_PANEL);
+    drawTileBar(t);
 
     // Row labels (built-in font, dim) and the divider between voltages and A/W/kWh.
     tft.setTextSize(1);
@@ -319,15 +326,25 @@ static void drawTileFrame(int t) {
     tft.drawFastHLine(x + 5, TILE_Y + DIV2_Y, TILE_W - 10, COL_GRID);
 }
 
-static void drawInvFrame() {
-    tft.fillRoundRect(2, INV_Y, SCR_W - 4, INV_H, 5, COL_PANEL);
-    tft.drawRoundRect(2, INV_Y, SCR_W - 4, INV_H, 5, COL_INV);
-    tft.fillRoundRect(2, INV_Y, 46, INV_H, 5, COL_INV);
-    tft.fillRect(40, INV_Y, 8, INV_H, COL_INV);
+// Border and empty left badge of the inverter strip.
+static void drawInvBadgeBox(uint16_t border, uint16_t fill) {
+    tft.drawRoundRect(2, INV_Y, SCR_W - 4, INV_H, 5, border);
+    tft.fillRoundRect(2, INV_Y, 46, INV_H, 5, fill);
+    tft.fillRect(40, INV_Y, 8, INV_H, fill);
+    tft.setFont();
+}
+
+static void drawInvBadge() {
+    drawInvBadgeBox(COL_INV, COL_INV);
     tft.setTextSize(2);
     tft.setTextColor(COL_BG, COL_INV);
     tft.setCursor(8, INV_Y + 12);
     tft.print("INV");
+}
+
+static void drawInvFrame() {
+    tft.fillRoundRect(2, INV_Y, SCR_W - 4, INV_H, 5, COL_PANEL);
+    drawInvBadge();
     tft.setTextSize(1);
     tft.setTextColor(COL_DIM, COL_PANEL);
     for (int f = 0; f < 4; f++) {
@@ -370,6 +387,118 @@ static void drawHeaderLogo() {
     }
 }
 
+// Header title area, between the logo badge and the clock. Also used for system alarms.
+#define TITLE_X  (HLOGO_X + HLOGO_W + 2 * HLOGO_PAD + 4)
+#define TITLE_W  (198 - TITLE_X)     // the clock text starts at x = 200
+static void drawTitle() {
+    tft.fillRect(TITLE_X, 0, TITLE_W, HDR_H, COL_HDR_BG);
+    tft.setFont(&FreeSans9pt7b);
+    tft.setTextSize(1);
+    tft.setTextColor(COL_TEXT);
+    tft.setCursor(HLOGO_X + HLOGO_W + 2 * HLOGO_PAD + 8, 19);   // baseline
+    tft.print("AIPC Monitor");
+    tft.setFont();
+}
+
+// ---- Alarms (stmAlarm, same bits as the web page: see meter_state.h) -----------
+// Tile title bar / INV badge / header title blink red <-> white while the alarm bit is
+// set and go back to normal when the STM resets it. Values stay visible.
+#define BLINK_MS     600UL
+#define ALM_SWAP_MS  2400UL    // both system alarms active: shown in turn
+static uint16_t shownAlm[5];   // 0..2 = L1..L3 tile, 3 = INV, 4 = header; 0 = normal
+static uint8_t shownBlink[5];
+
+static void drawTileAlarm(int t, uint8_t bits, uint16_t fg, uint16_t bg) {
+    // Outputs fed through the aux relay of bit 1 / bit 2 (R-Y,R-B | Y-R,Y-B | B-Y,B-R).
+    static const char *AUX_TO[3][2] = { { "L2", "L3" }, { "L1", "L3" }, { "L2", "L1" } };
+    const char *a = AUX_TO[t][0], *b = AUX_TO[t][1], *n = LINE_NAME[t];
+    char txt[24];              // max 17 characters fit the 104 px bar
+    switch (bits) {
+        case 1:  snprintf(txt, sizeof(txt), "%s OVERLOAD", n); break;
+        case 2:  snprintf(txt, sizeof(txt), "%s>%s OVERLOAD", n, a); break;
+        case 4:  snprintf(txt, sizeof(txt), "%s>%s OVERLOAD", n, b); break;
+        case 6:  snprintf(txt, sizeof(txt), "%s>%s,%s OVERLOAD", n, a, b); break;
+        case 3:  snprintf(txt, sizeof(txt), "%s+%s>%s OVERLOAD", n, n, a); break;
+        case 5:  snprintf(txt, sizeof(txt), "%s+%s>%s OVERLOAD", n, n, b); break;
+        default: snprintf(txt, sizeof(txt), "%s ALL OVERLOAD", n); break;
+    }
+    int16_t x = TILE_X[t];
+    tft.drawRoundRect(x, TILE_Y, TILE_W, TILE_H, 5, COL_ALERT);
+    tft.drawRoundRect(x + 1, TILE_Y + 1, TILE_W - 2, TILE_H - 2, 4, bg);
+    tft.fillRoundRect(x, TILE_Y, TILE_W, TBAR_H, 5, bg);
+    tft.fillRect(x, TILE_Y + TBAR_H - 5, TILE_W, 5, bg);
+    tft.setFont();
+    tft.setTextSize(1);
+    tft.setTextColor(fg, bg);
+    tft.setCursor(x + (TILE_W - (int16_t)strlen(txt) * 6) / 2, TILE_Y + 5);
+    tft.print(txt);
+}
+
+static void drawInvAlarm(uint8_t bits, uint16_t fg, uint16_t bg) {
+    static const char *L_OL[]   = { "INV", "OVER", "LOAD" };
+    static const char *L_OP[]   = { "INV", "OVER", "POWER" };
+    static const char *L_BOTH[] = { "INV", "OVER", "LOAD", "+POWER" };
+    const char **l = bits == 1 ? L_OL : bits == 2 ? L_OP : L_BOTH;
+    int n = bits == 3 ? 4 : 3;
+    drawInvBadgeBox(COL_ALERT, bg);
+    tft.setTextSize(1);
+    tft.setTextColor(fg, bg);
+    int16_t y = INV_Y + (INV_H - n * 9) / 2;
+    for (int i = 0; i < n; i++, y += 9) {
+        tft.setCursor(2 + (46 - (int16_t)strlen(l[i]) * 6) / 2, y);
+        tft.print(l[i]);
+    }
+}
+
+static void drawSysAlarm(uint8_t which, uint16_t fg, uint16_t bg) {
+    const char *l1 = which == 1 ? "CHANGEOVER" : "INVERTER CANNOT";
+    const char *l2 = which == 1 ? "NOT POSSIBLE" : "TAKE LOAD";
+    tft.fillRect(TITLE_X, 0, TITLE_W, HDR_H, COL_HDR_BG);
+    tft.fillRoundRect(TITLE_X, 2, TITLE_W, HDR_H - 4, 4, bg);
+    tft.setFont();
+    tft.setTextSize(1);
+    tft.setTextColor(fg, bg);
+    tft.setCursor(TITLE_X + (TITLE_W - (int16_t)strlen(l1) * 6) / 2, 4);
+    tft.print(l1);
+    tft.setCursor(TITLE_X + (TITLE_W - (int16_t)strlen(l2) * 6) / 2, 14);
+    tft.print(l2);
+}
+
+static void updateAlarms(unsigned long now) {
+    uint16_t al = stmAlarm;
+    uint8_t blink = (now / BLINK_MS) & 1;
+    uint16_t fg = blink ? COL_ALERT : COL_TEXT, bg = blink ? COL_TEXT : COL_ALERT;
+
+    for (int k = 0; k < 5; k++) {
+        uint16_t bits;
+        if (k < 3)       bits = (al >> (3 * k)) & 7;
+        else if (k == 3) bits = (al >> 9) & 3;
+        else {
+            bits = (al >> 11) & 3;
+            if (bits == 3) bits = ((now / ALM_SWAP_MS) & 1) ? 2 : 1;
+        }
+        if (bits == shownAlm[k] && (bits == 0 || blink == shownBlink[k])) continue;
+        shownAlm[k] = bits;
+        shownBlink[k] = blink;
+
+        if (k < 3) {
+            if (bits) {
+                drawTileAlarm(k, bits, fg, bg);
+            } else {
+                tft.drawRoundRect(TILE_X[k] + 1, TILE_Y + 1, TILE_W - 2, TILE_H - 2, 4, COL_PANEL);
+                drawTileBar(k);
+            }
+        } else if (k == 3) {
+            if (bits) drawInvAlarm(bits, fg, bg);
+            else      drawInvBadge();
+        } else {
+            if (bits) drawSysAlarm(bits, fg, bg);
+            else      drawTitle();
+        }
+        yield();
+    }
+}
+
 static void drawStaticLayout() {
     tft.fillScreen(COL_BG);
 
@@ -377,16 +506,12 @@ static void drawStaticLayout() {
     // same height (logo 18 px, title caps ~13 px).
     tft.fillRect(0, 0, SCR_W, HDR_H, COL_HDR_BG);
     drawHeaderLogo();
-    tft.setFont(&FreeSans9pt7b);
-    tft.setTextSize(1);
-    tft.setTextColor(COL_TEXT);
-    tft.setCursor(HLOGO_X + HLOGO_W + 2 * HLOGO_PAD + 8, 19);   // baseline
-    tft.print("AIPC Monitor");
-    tft.setFont();
+    drawTitle();
 
     for (int t = 0; t < 3; t++) drawTileFrame(t);
     drawInvFrame();
 
+    memset(shownAlm, 0, sizeof(shownAlm));
     memset(shownTile, 0, sizeof(shownTile));
     memset(shownOutCol, 0, sizeof(shownOutCol));
     memset(shownBadge, 0, sizeof(shownBadge));
@@ -612,6 +737,8 @@ void serviceDisplay() {
         drawNetIcon(net);
     }
     updateScroll(now, netChanged);
+
+    updateAlarms(now);   // overload / over-power blinking
 
     bool live = meterDataValid && (now - meterLastUpdate < METER_STALE_MS);
     uint16_t rs = relayStatus;

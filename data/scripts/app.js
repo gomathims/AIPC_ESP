@@ -81,23 +81,43 @@ function applyReadings(d) {
 }
 
 // ---------- overload / over-power alarms (Home tab SVG) ----------
-// d.al bits (STM event flag bits 11..15): 0 R overload, 1 Y overload, 2 B overload,
-// 3 Inverter overload, 4 Inverter (UPS) over power. A red blinking banner covers the
-// box header while the alarm is present. The STM event is also written to the event
-// log, so Recent Events is refreshed as soon as an alarm starts or clears.
+// d.al bits (STM event flag bits 11..23): overloads 0 R, 1 R-Y, 2 R-B, 3 Y, 4 Y-R, 5 Y-B,
+// 6 B, 7 B-Y, 8 B-R, 9 Inverter; 10 Inverter over power, 11 changeover not possible,
+// 12 inverter cannot take the load. A red blinking banner covers the header of the
+// source line's box while the alarm is present; 11 and 12 show above the boxes. The STM
+// event is also written to the event log, so Recent Events is refreshed on any change.
+var AL_TARGETS = [["L2", "L3"], ["L1", "L3"], ["L2", "L1"]];   // aux outputs, in bit order
 var lastAlarm = -1;
 function drawAlarms(al) {
   for (var k = 0; k < 4; k++) {
-    var on = k < 3 ? (al >> k) & 1 : (al >> 3) & 3;   // inverter: overload or over power
-    var g = $("al" + (k + 1)), bx = $("bx" + (k + 1));
-    if (g) g.classList.toggle("off", !on);
-    if (bx) bx.classList.toggle("alarm", !!on);
+    var txt = "";
+    if (k < 3) {
+      var bits = (al >> (k * 3)) & 7, to = [];
+      if (bits & 2) to.push(AL_TARGETS[k][0]);
+      if (bits & 4) to.push(AL_TARGETS[k][1]);
+      var names = [];
+      if (bits & 1) names.push("L" + (k + 1));
+      if (to.length) names.push("L" + (k + 1) + ">" + to.join(","));
+      if (names.length) txt = names.join(" + ") + " OVERLOAD";
+    } else {
+      var ol = (al >> 9) & 1, op = (al >> 10) & 1;
+      txt = ol && op ? "OVERLOAD + OVER PWR" : op ? "INV OVER POWER" : ol ? "INV OVERLOAD" : "";
+    }
+    var g = $("al" + (k + 1)), bx = $("bx" + (k + 1)), t = $("al" + (k + 1) + "t");
+    if (g) g.classList.toggle("off", !txt);
+    if (bx) bx.classList.toggle("alarm", !!txt);
+    if (t && txt) {
+      t.textContent = txt;
+      t.style.fontSize = txt.length > 18 ? "6px" : txt.length > 14 ? "7px" : txt.length > 12 ? "8px" : "";
+    }
   }
-  var t = $("al4t");
-  if (t) {
-    var ol = (al >> 3) & 1, op = (al >> 4) & 1;
-    t.textContent = ol && op ? "OVERLOAD + OVER PWR" : op ? "INV OVER POWER" : "INV OVERLOAD";
-    t.style.fontSize = (ol && op) ? "7px" : "";
+  var sys = [];
+  if ((al >> 11) & 1) sys.push("Changeover not possible: the other lines cannot take the load");
+  if ((al >> 12) & 1) sys.push("Inverter cannot take the load: over its power limit");
+  var sb = $("sysAlarm");
+  if (sb) {
+    sb.style.display = sys.length ? "block" : "none";
+    sb.innerHTML = sys.join("<br>");
   }
   if (lastAlarm !== -1 && al !== lastAlarm && typeof loadHomeLog === "function") loadHomeLog();
   lastAlarm = al;
@@ -620,10 +640,14 @@ var EV_MSG = {
   1: "R main relay", 2: "Y main relay", 3: "B main relay",
   4: "Y-R aux relay", 5: "B-R aux relay", 6: "R-Y aux relay",
   7: "B-Y aux relay", 8: "R-B aux relay", 9: "Y-B aux relay",
-  10: "R phase overload", 11: "Y phase overload", 12: "B phase overload",
+  10: "R phase overload: R main relay tripped", 11: "Y phase overload: Y main relay tripped", 12: "B phase overload: B main relay tripped",
   13: "Main module restarted",
-  14: "UPS main relay", 15: "UPS aux relay", 16: "Inverter overload",
-  17: "UPS excess power"
+  14: "UPS main relay", 15: "UPS aux relay", 16: "Inverter overload: inverter tripped",
+  17: "Inverter over power: inverter tripped",
+  18: "R phase overload: load reduced, R-Y aux relay tripped", 19: "R phase overload: load reduced, R-B aux relay tripped", 20: "Y phase overload: load reduced, Y-R aux relay tripped",
+  21: "Y phase overload: load reduced, Y-B aux relay tripped", 22: "B phase overload: load reduced, B-Y aux relay tripped", 23: "B phase overload: load reduced, B-R aux relay tripped",
+  24: "Changeover not possible", 25: "Inverter cannot take load",
+  26: "Overload fault cleared"
 };
 // ESP8266 reset reason codes (event_log.cpp resetReasonName()).
 var RESET_MSG = {
@@ -655,10 +679,10 @@ function renderLogTable(logs, limit) {
       msg += '<br><span style="color:#999;">' + reason + '</span>';
     } else if ((e.ev >= 1 && e.ev <= 9) || e.ev === 14 || e.ev === 15) {
       msg += e.rc ? ' — ON' : ' — OFF';
-    } else if ((e.ev >= 10 && e.ev <= 12) || e.ev === 16) {
-      msg += e.rc ? ' — overload' : ' — cleared';
-    } else if (e.ev === 17) {
-      msg += e.rc ? ' — limit exceeded' : ' — cleared';
+    } else if ((e.ev >= 10 && e.ev <= 12) || (e.ev >= 16 && e.ev <= 23)) {
+      if (!e.rc) msg = EV_MSG[26];   // per-bit "cleared" rows from older firmware
+    } else if (e.ev === 24 || e.ev === 25) {
+      msg += e.rc ? ' — alert' : ' — cleared';
     }
     html += '<tr style="border-bottom:1px solid #eee;">' +
       '<td style="width:38%; padding:5px 6px; white-space:nowrap; vertical-align:top; color:#555;">' + fmtTs(e.ts) + '</td>' +

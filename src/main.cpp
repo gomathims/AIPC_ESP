@@ -77,12 +77,12 @@ uint8_t headerEventReceive = 0XEE;
 uint8_t eventWriteIndex = -1;
 
 // Last STM32 event-flag snapshot, used to diff incoming frames into individual
-// relay/overload transitions for the web event log. Bits 0-11: level state
-// (1 = ON / overload present, 0 = OFF / cleared). Bit 12: one-shot "STM32 restarted" pulse.
+// relay/overload transitions for the web event log. Bits 0-23: level state
+// (1 = ON / alarm present, 0 = OFF / cleared). Bit 31: one-shot "STM32 restarted" pulse.
 static uint32_t lastStmEventFlag = 0;
 
-// Active protection alarms, from event-flag bits 11..15 (see meter_state.h).
-volatile uint8_t stmAlarm = 0;
+// Active protection alarms, from event-flag bits 11..23 (see meter_state.h).
+volatile uint16_t stmAlarm = 0;
 
 float bateryVoltag;
 uint32_t temp;
@@ -174,11 +174,23 @@ static const uint8_t STM_BIT_TO_EV[] = {
     EV_UPS_MAIN,     // bit 9
     EV_UPS_AUX,      // bit 10
     EV_OVERLOAD_R,   // bit 11
-    EV_OVERLOAD_Y,   // bit 12
-    EV_OVERLOAD_B,   // bit 13
-    EV_OVERLOAD_INV, // bit 14
-    EV_OVERPOWER_INV,// bit 15  UPS excess power consumption
-};                   // bit 16 = STM restart (STM_EV_RESTART_BIT), handled below
+    EV_OVERLOAD_RY,  // bit 12
+    EV_OVERLOAD_RB,  // bit 13
+    EV_OVERLOAD_Y,   // bit 14
+    EV_OVERLOAD_YR,  // bit 15
+    EV_OVERLOAD_YB,  // bit 16
+    EV_OVERLOAD_B,   // bit 17
+    EV_OVERLOAD_BY,  // bit 18
+    EV_OVERLOAD_BR,  // bit 19
+    EV_OVERLOAD_INV, // bit 20
+    EV_OVERPOWER_INV,// bit 21  UPS excess power consumption
+    EV_NO_CHANGEOVER,// bit 22
+    EV_INV_NO_CAPACITY,// bit 23
+};                   // bit 31 = STM restart (STM_EV_RESTART_BIT), handled below
+
+// Overload / over-power bits 11..21. Only their rising edges are logged; one single
+// "Overload fault cleared" row is logged when the last of them goes back to 0.
+#define STM_OVERLOAD_MASK 0x003FF800UL
 
 static void processStmEvent(const event &e) {
     uint32_t flag = (uint32_t)e.carryEventFlag;
@@ -188,17 +200,23 @@ static void processStmEvent(const event &e) {
     for (uint8_t bit = 0; bit < sizeof(STM_BIT_TO_EV); bit++) {
         if (changed & (1UL << bit)) {
             bool active = (flag & (1UL << bit)) != 0;
+            if (!active && ((1UL << bit) & STM_OVERLOAD_MASK)) continue;
             logEventAt(STM_BIT_TO_EV[bit], active ? 1 : 0, ts);
         }
     }
+    // Not on an STM restart: there the flags are lost, nobody reset the fault.
+    if ((lastStmEventFlag & STM_OVERLOAD_MASK) && !(flag & STM_OVERLOAD_MASK) &&
+        !(flag & (1UL << STM_EV_RESTART_BIT))) {
+        logEventAt(EV_OVERLOAD_CLEARED, 0, ts);
+    }
     // Restart is a one-shot pulse from the STM32 (set then cleared on its side);
-    // only log the rising edge so it doesn't also produce a spurious "cleared" row.
-    if ((changed & (1UL << STM_EV_RESTART_BIT)) && (flag & (1UL << STM_EV_RESTART_BIT))) {
+    // so every frame carrying it is one restart, and its clearing is not logged.
+    if (flag & (1UL << STM_EV_RESTART_BIT)) {
         logEventAt(EV_STM_RESTART, 0, ts);
     }
 
     lastStmEventFlag = flag;
-    stmAlarm = (uint8_t)((flag >> 11) & 0x1F);   // overload R/Y/B/INV + INV over power
+    stmAlarm = (uint16_t)((flag >> 11) & 0x1FFF);   // bits 11..23, see meter_state.h
 }
 
 static void uartCollection() {
