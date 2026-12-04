@@ -65,7 +65,8 @@ function applyReadings(d) {
   showWarn("battWarnTitle", "battWarnText", battLow);
 
   // Power-flow arrows (relayStatus bits 0-9) and the UPS aux badge (bit 10).
-  drawFlows(Number(d.relayStatus) || 0);
+  lastRelay = Number(d.relayStatus) || 0;
+  drawFlows(lastRelay);
 
   drawAlarms(Number(d.al) || 0);
 
@@ -92,13 +93,12 @@ function drawAlarms(al) {
   for (var k = 0; k < 4; k++) {
     var txt = "";
     if (k < 3) {
-      var bits = (al >> (k * 3)) & 7, to = [];
-      if (bits & 2) to.push(AL_TARGETS[k][0]);
-      if (bits & 4) to.push(AL_TARGETS[k][1]);
-      var names = [];
-      if (bits & 1) names.push("L" + (k + 1));
-      if (to.length) names.push("L" + (k + 1) + ">" + to.join(","));
-      if (names.length) txt = names.join(" + ") + " OVERLOAD";
+      // Box blinks only for the main relay overload; an aux relay overload (this line
+      // feeding another output) blinks just the _|_ tap line under the box.
+      var bits = (al >> (k * 3)) & 7;
+      if (bits & 1) txt = "L" + (k + 1) + " OVERLOAD";
+      var tap = $("tap" + (k + 1));
+      if (tap) tap.classList.toggle("alarm", !!(bits & 6));
     } else {
       var ol = (al >> 9) & 1, op = (al >> 10) & 1;
       txt = ol && op ? "OVERLOAD + OVER PWR" : op ? "INV OVER POWER" : ol ? "INV OVERLOAD" : "";
@@ -111,16 +111,101 @@ function drawAlarms(al) {
       t.style.fontSize = txt.length > 18 ? "6px" : txt.length > 14 ? "7px" : txt.length > 12 ? "8px" : "";
     }
   }
-  var sys = [];
-  if ((al >> 11) & 1) sys.push("Changeover not possible: the other lines cannot take the load");
-  if ((al >> 12) & 1) sys.push("Inverter cannot take the load: over its power limit");
-  var sb = $("sysAlarm");
-  if (sb) {
-    sb.style.display = sys.length ? "block" : "none";
-    sb.innerHTML = sys.join("<br>");
-  }
+  updateAlert(al);
   if (lastAlarm !== -1 && al !== lastAlarm && typeof loadHomeLog === "function") loadHomeLog();
   lastAlarm = al;
+}
+
+// ---------- changeover alert (d.al bits 11 / 12) ----------
+// Shown inside the Home page (not a full-screen popup) while the alert is on. The user
+// types the PIN and presses OK to tell the STM the load is reduced. The box stays until
+// the STM clears the bit, so a lost acknowledgement can simply be sent again.
+var lastRelay = 0, alertBits = 0, alertAl = 0, alertBusy = false;
+var AL_AUX_TRIP = 0x1B6;   // d.al bits 1,2,4,5,7,8: aux relay tripped on overload
+
+// Outputs with no supply (not counting lines tripped by their own overload).
+function deadOutputs(rs, al) {
+  var FEED = [0x111, 0x04A, 0x0A4], out = [];   // main + aux relay bits feeding L1, L2, L3
+  for (var k = 0; k < 3; k++) {
+    if (!(rs & FEED[k]) && !(rs & 0x200) && !((al >> (k * 3)) & 1)) out.push("L" + (k + 1));
+  }
+  return out.join(", ");
+}
+
+function fillAlert() {
+  var ph = deadOutputs(lastRelay, alertAl), on = ph || "the affected phase";
+  var ask = " Switch off the heavy loads on <b>" + on + "</b>, then enter the PIN and press OK.";
+  if (alertBits & 1) {
+    $("alertTitle").textContent = (ph ? ph + ": c" : "C") + "hangeover not done";
+    $("alertText").innerHTML = "Switching over may cause an <b>overload</b>, so it was not done." + ask;
+  } else {
+    $("alertTitle").textContent = "Inverter not switched on";
+    $("alertText").innerHTML = "The last load is above the inverter <b>power limit</b>, so the inverter was not switched on." + ask;
+  }
+}
+
+// ---------- overload trip notice (d.al bits 0..10) ----------
+// Shown only while a relay is tripped on overload / over power (not for the changeover
+// alert): tells the user to reduce the load and reset the trip on the main module.
+function updateTrip(al) {
+  var box = $("tripPop");
+  if (!box) return;
+  var mainTrip = [];
+  for (var k = 0; k < 3; k++) if ((al >> (k * 3)) & 1) mainTrip.push("L" + (k + 1));
+  var tripped = [];
+  if (mainTrip.length) tripped.push("the <b>" + mainTrip.join(", ") + "</b> main relay" + (mainTrip.length > 1 ? "s" : ""));
+  // Aux relays by name, e.g. "L1→L2" = L1 line feeding the L2 output (R-Y aux).
+  var auxTrip = [];
+  for (var k = 0; k < 3; k++) {
+    if ((al >> (k * 3 + 1)) & 1) auxTrip.push("L" + (k + 1) + "→" + AL_TARGETS[k][0]);
+    if ((al >> (k * 3 + 2)) & 1) auxTrip.push("L" + (k + 1) + "→" + AL_TARGETS[k][1]);
+  }
+  if (auxTrip.length) tripped.push("the <b>" + auxTrip.join(", ") + "</b> aux relay" + (auxTrip.length > 1 ? "s" : ""));
+  if ((al >> 9) & 3) tripped.push("the <b>inverter</b>");
+  if (!tripped.length) { box.style.display = "none"; return; }
+  var plural = tripped.length > 1 || mainTrip.length > 1 || auxTrip.length > 1;
+  var t = tripped.length > 1 ? tripped.slice(0, -1).join(", ") + " and " + tripped[tripped.length - 1]
+                             : tripped[0];
+  t += plural ? " are" : " is";
+  $("tripText").innerHTML = t.charAt(0).toUpperCase() + t.slice(1) + " tripped on overload." +
+    " Reduce the load, then hold <b>SW1 + SW2 for 3 seconds</b> on the main module to reset it.";
+  box.style.display = "block";
+}
+
+function updateAlert(al) {
+  updateTrip(al);
+  var bits = (al >> 11) & 3, fresh = bits & ~alertBits;
+  alertBits = bits;
+  alertAl = al;
+  var box = $("alertPop");
+  if (!box) return;
+  if (!bits) {
+    box.style.display = "none";
+    $("alertMsg").textContent = "";
+    if ($("alertPin")) $("alertPin").value = "";
+    return;
+  }
+  if (fresh) $("alertMsg").textContent = "";
+  fillAlert();
+  box.style.display = "block";
+}
+
+function ackAlert() {
+  if (alertBusy) return;
+  var pinEl = $("alertPin"), pin = pinEl ? pinEl.value.trim() : "";
+  if (!/^\d{4}$/.test(pin)) { setMsg("alertMsg", "Enter your 4-digit PIN.", false); return; }
+  alertBusy = true;
+  if ($("alertOk")) $("alertOk").disabled = true;
+  setMsg("alertMsg", "Sending…", true);
+  fetch("/api/ackAlert", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ authPin: pin }) })
+    .then(guard)
+    .then(function (r) { return r.text().then(function (t) {
+      // The box closes by itself when the STM clears the alert bit.
+      setMsg("alertMsg", r.ok ? "Acknowledged. Waiting for the main module…" : t, r.ok);
+      if (r.ok && pinEl) pinEl.value = "";
+    }); })
+    .catch(function () { setMsg("alertMsg", "Request failed.", false); })
+    .then(function () { alertBusy = false; if ($("alertOk")) $("alertOk").disabled = false; });
 }
 
 // ---------- power-flow arrows (Home tab SVG) ----------
@@ -637,15 +722,15 @@ function stm32Update(e) {
 // Codes match event_log.h (MeterEvent).
 var EV_MSG = {
   0: "WiFi module restarted",
-  1: "R main relay", 2: "Y main relay", 3: "B main relay",
-  4: "Y-R aux relay", 5: "B-R aux relay", 6: "R-Y aux relay",
-  7: "B-Y aux relay", 8: "R-B aux relay", 9: "Y-B aux relay",
-  10: "R phase overload: R main relay tripped", 11: "Y phase overload: Y main relay tripped", 12: "B phase overload: B main relay tripped",
+  1: "R switched", 2: "Y switched", 3: "B switched",
+  4: "Y - R switched", 5: "B - R switched", 6: "R - Y switched",
+  7: "B - Y switched", 8: "R - B switched", 9: "Y - B switched",
+  10: "R phase overload: R main load switched OFF", 11: "Y phase overload: Y main load switched OFF", 12: "B phase overload: B main load switched OFF",
   13: "Main module restarted",
-  14: "UPS main relay", 15: "UPS aux relay", 16: "Inverter overload: inverter tripped",
+  14: "UPS switched", 15: "UPS charge-In switched", 16: "Inverter overload: inverter tripped",
   17: "Inverter over power: inverter tripped",
-  18: "R phase overload: load reduced, R-Y aux relay tripped", 19: "R phase overload: load reduced, R-B aux relay tripped", 20: "Y phase overload: load reduced, Y-R aux relay tripped",
-  21: "Y phase overload: load reduced, Y-B aux relay tripped", 22: "B phase overload: load reduced, B-Y aux relay tripped", 23: "B phase overload: load reduced, B-R aux relay tripped",
+  18: "R phase overload: load reduced, Y switchover tripped", 19: "R phase overload: load reduced, B switchover tripped", 20: "Y phase overload: load reduced, R switchover tripped",
+  21: "Y phase overload: load reduced, B switchover tripped", 22: "B phase overload: load reduced, Y switchover tripped", 23: "B phase overload: load reduced, R switchover tripped",
   24: "Changeover not possible", 25: "Inverter cannot take load",
   26: "Overload fault cleared"
 };

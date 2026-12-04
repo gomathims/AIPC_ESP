@@ -44,4 +44,12 @@ extern volatile uint16 relayStatus;
 //   take the load. Updated on every STM event frame (0xEE).
 extern volatile uint16_t stmAlarm;
 
+// Flags sent to the STM32 (userFlagsUartSend() in main.cpp). Set a bit, then set
+// userFlagsSend = true; the frame goes out from loop().
+//   bit0 = user acknowledged the changeover alert (one-shot, cleared after sending)
+//   bits 1..31 free for later use
+#define USER_FLAG_ACK (1UL << 0)
+extern uint32_t userFlags;
+extern bool userFlagsSend;
+
 #endif // METER_STATE_H

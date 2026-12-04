@@ -405,6 +405,21 @@ static void onResetEnergy() {
     server.send(200, "text/plain", "Cumulative energy reset to 0.");
 }
 
+// User confirmed the load is reduced (changeover / inverter alert): tell the STM.
+static void onAckAlert() {
+    if (!requireAuth()) return;
+    JsonDocument doc; if (!readJsonBody(doc)) return;
+    if (!verifyDevicePin(doc["authPin"] | "")) { server.send(403, "text/plain", "Incorrect PIN"); return; }
+    if (!meterDataValid || millis() - meterLastUpdate > 5000UL) {
+        server.send(503, "text/plain", "No data from the main module. Try again.");
+        return;
+    }
+    if (!(stmAlarm & (3u << 11))) { server.send(409, "text/plain", "The alert is already cleared."); return; }
+    userFlags |= USER_FLAG_ACK;
+    userFlagsSend = true;      // sent from loop()
+    server.send(200, "text/plain", "Acknowledgement sent.");
+}
+
 // Restart the ESP (not the STM). Deferred like the OTA reboot so the reply gets out.
 static void onRestart() {
     if (!requireAuth()) return;
@@ -578,6 +593,7 @@ static void registerRoutes() {
     server.on("/api/clearLogs", HTTP_POST, onClearLogs);
     server.on("/api/setProtection", HTTP_POST, onSetProtection);
     server.on("/api/resetEnergy", HTTP_POST, onResetEnergy);
+    server.on("/api/ackAlert", HTTP_POST, onAckAlert);
     server.on("/api/restart", HTTP_POST, onRestart);
     server.on("/api/connectCloud", HTTP_POST, onConnectCloud);
     server.on("/api/pauseCloud", HTTP_POST, onPauseCloud);

@@ -47,15 +47,15 @@
     // Codes match event_log.h (MeterEvent).
     var EV_MSG = {
       0: "WiFi module restarted",
-      1: "R main relay", 2: "Y main relay", 3: "B main relay",
-      4: "Y-R aux relay", 5: "B-R aux relay", 6: "R-Y aux relay",
-      7: "B-Y aux relay", 8: "R-B aux relay", 9: "Y-B aux relay",
-      10: "R phase overload: R main relay tripped", 11: "Y phase overload: Y main relay tripped", 12: "B phase overload: B main relay tripped",
+      1: "R switched", 2: "Y switched", 3: "B switched",
+      4: "Y - R switched", 5: "B - R switched", 6: "R - Y switched",
+      7: "B - Y switched", 8: "R - B switched", 9: "Y - B switched",
+      10: "R phase overload: R main load switched OFF", 11: "Y phase overload: Y main load switched OFF", 12: "B phase overload: B main load switched OFF",
       13: "Main module restarted",
-      14: "UPS main relay", 15: "UPS aux relay", 16: "Inverter overload: inverter tripped",
+      14: "UPS switched", 15: "UPS charge-In switched", 16: "Inverter overload: inverter tripped",
       17: "Inverter over power: inverter tripped",
-      18: "R phase overload: load reduced, R-Y aux relay tripped", 19: "R phase overload: load reduced, R-B aux relay tripped", 20: "Y phase overload: load reduced, Y-R aux relay tripped",
-      21: "Y phase overload: load reduced, Y-B aux relay tripped", 22: "B phase overload: load reduced, B-Y aux relay tripped", 23: "B phase overload: load reduced, B-R aux relay tripped",
+      18: "R phase overload: load reduced, Y switchover tripped", 19: "R phase overload: load reduced, B switchover tripped", 20: "Y phase overload: load reduced, R switchover tripped",
+      21: "Y phase overload: load reduced, B switchover tripped", 22: "B phase overload: load reduced, Y switchover tripped", 23: "B phase overload: load reduced, R switchover tripped",
       24: "Changeover not possible", 25: "Inverter cannot take load",
       26: "Overload fault cleared"
     };

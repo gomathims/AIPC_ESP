@@ -64,6 +64,14 @@ bool protectionDetailsSaved=true;
 uint8_t headerTimesynced = 0XDD, timedetail[11];
 bool timesynced=false;
 
+// User flag frame to STM (8 bytes): [0..1]=header 0xEF 0xFE, [2]=payload size (4),
+// [3..6]=userFlags (uint32, little-endian), [7] = ~(sum of bytes 2..6).
+// Bits are described in meter_state.h.
+#define USER_FLAGS_FRAME_LEN (2 + 1 + sizeof(userFlags) + 1)
+uint8_t headerUserFlags[2] = { 0XEF, 0XFE };
+uint32_t userFlags = 0;
+bool userFlagsSend = false;
+
 
 typedef struct event{
 	time_t carryEventTime;
@@ -71,9 +79,14 @@ typedef struct event{
 }event;
 
 event arrEvent[20];
-uint8_t structTemp[sizeof(arrEvent[0]) + 2];
-
-uint8_t headerEventReceive = 0XEE;
+// Event frame STM -> ESP:
+// [0]=0xEE [1]=0xAE [2]=LEN(8) [3..6]=time uint32 LE [7..10]=eventFlag uint32 LE
+// [11]=checksum = ~(sum of bytes [2..10])                     total 12 bytes
+#define EVENT_HEADER1      0xEE
+#define EVENT_HEADER2      0xAE
+#define EVENT_PAYLOAD_LEN  8
+#define EVENT_FRAME_LEN    (2 + 1 + EVENT_PAYLOAD_LEN + 1)
+uint8_t structTemp[EVENT_FRAME_LEN];
 uint8_t eventWriteIndex = -1;
 
 // Last STM32 event-flag snapshot, used to diff incoming frames into individual
@@ -116,6 +129,22 @@ static void protectionUartSend(){
     Serial.flush();
     delay(50);
 }
+static void userFlagsUartSend(){
+    uint8_t frame[USER_FLAGS_FRAME_LEN];
+    const uint8_t last = USER_FLAGS_FRAME_LEN - 1;   // checksum index (7)
+    memcpy(&frame[0], headerUserFlags, 2);
+    frame[2] = sizeof(userFlags);
+    memcpy(&frame[3], &userFlags, sizeof(userFlags));
+    uint8_t sum = 0;
+    for (uint8_t i = 2; i < last; i++) sum += frame[i];
+    frame[last] = (uint8_t)~sum;
+
+    Serial.write(frame, USER_FLAGS_FRAME_LEN);
+    Serial.flush();
+    delay(50);                      // idle gap, so the STM gets it as its own frame
+    userFlags &= ~USER_FLAG_ACK;    // one-shot; the other bits keep their value
+}
+
 static void timeSyncUartSend(){
 
     time_t now = time(nullptr);
@@ -223,31 +252,56 @@ static void uartCollection() {
     while (Serial.available()) {
         // Peek the 4-byte marker without over-consuming on mismatch.
         if (Serial.peek() != 'S') { 
-            if(Serial.peek() == 0xEE){
-                size_t n = Serial.readBytes(structTemp,sizeof(structTemp));
+            if(Serial.peek() == EVENT_HEADER1){
+                // Wait until the whole frame is here, so readBytes never blocks
+                if (Serial.available() < EVENT_FRAME_LEN) {
+                    break;
+                }
+                structTemp[0] = Serial.read();                 // 0xEE
+                if (Serial.peek() != EVENT_HEADER2) {          // stray 0xEE: drop only it
+                    continue;
+                }
+                structTemp[1] = Serial.read();                 // 0xAE
+                if (Serial.peek() != EVENT_PAYLOAD_LEN) {      // wrong length: resync
+                    continue;
+                }
+                Serial.readBytes(&structTemp[2], EVENT_FRAME_LEN - 2);
+
+                uint8_t sum = 0;
+                for (uint8_t i = 2; i < (EVENT_FRAME_LEN - 1); i++) {
+                    sum += structTemp[i];
+                }
+                if ((uint8_t)~sum != structTemp[EVENT_FRAME_LEN - 1]) {
+                    continue;                                  // bad checksum: discard frame
+                }
+
+                uint32_t evTime, evFlag;
+                memcpy(&evTime, &structTemp[3], 4);
+                memcpy(&evFlag, &structTemp[7], 4);
+
                 eventWriteIndex++;
                 if(eventWriteIndex >= 20){
                     eventWriteIndex = 0;
                 }
-                memcpy(&arrEvent[eventWriteIndex],&structTemp[1],sizeof(arrEvent[0]));
+                arrEvent[eventWriteIndex].carryEventTime = (time_t)evTime;
+                arrEvent[eventWriteIndex].carryEventFlag = evFlag;
                 processStmEvent(arrEvent[eventWriteIndex]);
-                // Serial.printf("The time of the Event is %lld and the Event is %lld\r\n",arrEvent->carryEventTime,arrEvent->carryEventFlag);
-                break;
+                continue;
             }
             
-            uint8_t dropped = Serial.read();
+            Serial.read();
             continue; 
         }
 
         char ver[4];
-        size_t n = Serial.readBytes(ver, 4);
+        Serial.readBytes(ver, 4);
         ver[3] = '\0';
         if (strcmp(ver, "STM") != 0) {
             // Marker didn't line up; the 4 bytes are already consumed, resync next pass.
             continue;
         }
 
-        n = Serial.readBytes(rxDataV1, sizeof(rxDataV1));
+        Serial.readBytes(rxDataV1, sizeof(rxDataV1));
         
         memcpy(&voltL1, &rxDataV1,4);
         memcpy(&voltL2, &rxDataV1[4],4);
@@ -331,6 +385,10 @@ void loop() {
     if(protectionDetailsSaved){
     protectionUartSend();
     protectionDetailsSaved = false;
+    }
+    if(userFlagsSend){
+        userFlagsUartSend();
+        userFlagsSend = false;
     }
     if(timesynced){
         timeSyncUartSend();

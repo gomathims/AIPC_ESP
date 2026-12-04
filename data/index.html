@@ -86,6 +86,9 @@
               .flow-svg .alm { animation:almBlink 1s step-start infinite; }
               .flow-svg .bx.alarm { stroke:#d32f2f; stroke-width:2.5; }
               @keyframes almBlink { 50% { opacity:.35; } }
+              /* Aux relay overload: only the _|_ tap line under the source box blinks */
+              .flow-svg .tap.alarm line { stroke:#d32f2f; animation:tapBlink 1s step-start infinite; }
+              @keyframes tapBlink { 50% { opacity:.1; } }
               .total-row { margin-top:2px; padding-top:2px; border-top:1px solid #eee;
                            display:flex; justify-content:space-around; text-align:center; }
               .total-row .tl { font-size:.56rem; color:#888; display:block; margin-bottom:1px; }
@@ -118,7 +121,41 @@
             <div class="home-top-row">
               <div id="systemTime" style="flex:1; text-align:center; font-size:.78rem; color:#777;">—</div>            </div>
 
-            <div id="sysAlarm" style="display:none; background:#d32f2f; color:#fff; font-size:.72rem; font-weight:700; text-align:center; border-radius:6px; padding:4px 6px; margin:3px 0;"></div>
+            <!-- Changeover alert (STM event bits 22 / 23), shown inside the Home page
+                 (not a full-screen popup). The user enters the PIN and presses OK to
+                 confirm the load is reduced. -->
+            <style>
+              .chg-alert { display:none; margin:4px 0; padding:8px 10px; background:#fff3cd; border:1px solid #ffd966; border-left:4px solid #d32f2f; border-radius:6px; text-align:left; }
+              .chg-alert .ca-head { display:flex; align-items:center; gap:6px; animation:pulse 2s infinite; }
+              .chg-alert .ca-head img { width:20px; height:20px; flex:none; }
+              .chg-alert .ca-title { font-size:.85rem; font-weight:700; color:rgb(210,30,30); }
+              .chg-alert .ca-text { font-size:.78rem; color:#333; line-height:1.35; margin:4px 0 6px 26px; }
+              .chg-alert .ca-row { display:flex; align-items:center; gap:6px; margin-left:26px; flex-wrap:wrap; }
+              .chg-alert .ca-row input { width:5.5rem; padding:5px 6px; font-size:16px; border:1px solid #ccc; border-radius:5px; }
+              .chg-alert .ca-row button { border:0; background:#d32f2f; color:#fff; font-weight:700; border-radius:5px; padding:6px 18px; cursor:pointer; }
+              .chg-alert .ca-row button:disabled { background:#bbb; cursor:default; }
+              .chg-alert .ca-msg { font-size:.75rem; margin:4px 0 0 26px; min-height:0; }
+            </style>
+            <div id="alertPop" class="chg-alert" role="alert">
+              <div class="ca-head">
+                <img src="images/alert.svg" alt="Alert" />
+                <span id="alertTitle" class="ca-title"></span>
+              </div>
+              <div id="alertText" class="ca-text"></div>
+              <div id="alertAck" class="ca-row">
+                <input type="password" id="alertPin" inputmode="numeric" maxlength="4" placeholder="PIN" autocomplete="off" />
+                <button type="button" id="alertOk" onclick="ackAlert()">OK</button>
+              </div>
+              <p id="alertMsg" class="ca-msg"></p>
+            </div>
+            <!-- Overload trip notice (d.al bits 0..10): no PIN, cleared by the STM reset buttons -->
+            <div id="tripPop" class="chg-alert" role="alert">
+              <div class="ca-head">
+                <img src="images/alert.svg" alt="Alert" />
+                <span class="ca-title">Overload trip</span>
+              </div>
+              <div id="tripText" class="ca-text"></div>
+            </div>
             <svg class="flow-svg" viewBox="0 0 400 269" role="img" aria-label="Power flow: supply lines to outputs">
               <defs>
                 <marker id="ah0" viewBox="0 0 8 8" refX="0" refY="4" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#c62828"/></marker>
@@ -140,8 +177,10 @@
               <text x="50" y="141"><tspan class="fl-rv" id="e1">0</tspan><tspan class="fl-unit"> kWh</tspan></text>
               <text x="50" y="156" class="fl-lbl">Cumulative</text>
               <text x="50" y="171"><tspan class="fl-rv" id="c1">0</tspan><tspan class="fl-unit"> kWh</tspan></text>
-              <line x1="50" y1="176" x2="50" y2="182" stroke="#c62828" stroke-width="3"/>
-              <line x1="16" y1="182" x2="84" y2="182" stroke="#c62828" stroke-width="3" stroke-linecap="round"/>
+              <g id="tap1" class="tap">
+                <line x1="50" y1="176" x2="50" y2="182" stroke="#c62828" stroke-width="3"/>
+                <line x1="16" y1="182" x2="84" y2="182" stroke="#c62828" stroke-width="3" stroke-linecap="round"/>
+              </g>
               <rect id="bx2" class="bx" x="106" y="4" width="88" height="172" rx="7" fill="#fffde7" stroke="#ffe082"/>
               <text x="150" y="20" class="fl-name" fill="#f57f17">L2</text>
               <g id="al2" class="alm off"><rect x="110" y="8" width="80" height="17" rx="4"/><text x="150" y="20" id="al2t">L2 OVERLOAD</text></g>
@@ -155,8 +194,10 @@
               <text x="150" y="141"><tspan class="fl-rv" id="e2">0</tspan><tspan class="fl-unit"> kWh</tspan></text>
               <text x="150" y="156" class="fl-lbl">Cumulative</text>
               <text x="150" y="171"><tspan class="fl-rv" id="c2">0</tspan><tspan class="fl-unit"> kWh</tspan></text>
-              <line x1="150" y1="176" x2="150" y2="182" stroke="#f57f17" stroke-width="3"/>
-              <line x1="116" y1="182" x2="184" y2="182" stroke="#f57f17" stroke-width="3" stroke-linecap="round"/>
+              <g id="tap2" class="tap">
+                <line x1="150" y1="176" x2="150" y2="182" stroke="#f57f17" stroke-width="3"/>
+                <line x1="116" y1="182" x2="184" y2="182" stroke="#f57f17" stroke-width="3" stroke-linecap="round"/>
+              </g>
               <rect id="bx3" class="bx" x="206" y="4" width="88" height="172" rx="7" fill="#e3f2fd" stroke="#90caf9"/>
               <text x="250" y="20" class="fl-name" fill="#1565c0">L3</text>
               <g id="al3" class="alm off"><rect x="210" y="8" width="80" height="17" rx="4"/><text x="250" y="20" id="al3t">L3 OVERLOAD</text></g>
@@ -170,8 +211,10 @@
               <text x="250" y="141"><tspan class="fl-rv" id="e3">0</tspan><tspan class="fl-unit"> kWh</tspan></text>
               <text x="250" y="156" class="fl-lbl">Cumulative</text>
               <text x="250" y="171"><tspan class="fl-rv" id="c3">0</tspan><tspan class="fl-unit"> kWh</tspan></text>
-              <line x1="250" y1="176" x2="250" y2="182" stroke="#1565c0" stroke-width="3"/>
-              <line x1="216" y1="182" x2="284" y2="182" stroke="#1565c0" stroke-width="3" stroke-linecap="round"/>
+              <g id="tap3" class="tap">
+                <line x1="250" y1="176" x2="250" y2="182" stroke="#1565c0" stroke-width="3"/>
+                <line x1="216" y1="182" x2="284" y2="182" stroke="#1565c0" stroke-width="3" stroke-linecap="round"/>
+              </g>
               <rect id="bx4" class="bx" x="306" y="4" width="88" height="172" rx="7" fill="#e8f5e9" stroke="#a5d6a7"/>
               <text x="350" y="20" class="fl-name" fill="#2e7d32">Inverter</text>
               <g id="al4" class="alm off"><rect x="310" y="8" width="80" height="17" rx="4"/><text x="350" y="20" id="al4t">INV OVERLOAD</text></g>
