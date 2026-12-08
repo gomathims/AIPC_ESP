@@ -420,6 +420,22 @@ static void onAckAlert() {
     server.send(200, "text/plain", "Acknowledgement sent.");
 }
 
+// User reduced the load after an overload trip: ask the STM to reset the trip
+// (userFlags bit1, sent in the same frame as the changeover acknowledgement).
+static void onResetOverload() {
+    if (!requireAuth()) return;
+    JsonDocument doc; if (!readJsonBody(doc)) return;
+    if (!verifyDevicePin(doc["authPin"] | "")) { server.send(403, "text/plain", "Incorrect PIN"); return; }
+    if (!meterDataValid || millis() - meterLastUpdate > 5000UL) {
+        server.send(503, "text/plain", "No data from the main module. Try again.");
+        return;
+    }
+    if (!(stmAlarm & 0x7FFu)) { server.send(409, "text/plain", "No overload trip to reset."); return; }  // bits 0..10
+    userFlags |= USER_FLAG_OVL_RESET;
+    userFlagsSend = true;      // sent from loop()
+    server.send(200, "text/plain", "Reset sent.");
+}
+
 // Restart the ESP (not the STM). Deferred like the OTA reboot so the reply gets out.
 static void onRestart() {
     if (!requireAuth()) return;
@@ -594,6 +610,7 @@ static void registerRoutes() {
     server.on("/api/setProtection", HTTP_POST, onSetProtection);
     server.on("/api/resetEnergy", HTTP_POST, onResetEnergy);
     server.on("/api/ackAlert", HTTP_POST, onAckAlert);
+    server.on("/api/resetOverload", HTTP_POST, onResetOverload);
     server.on("/api/restart", HTTP_POST, onRestart);
     server.on("/api/connectCloud", HTTP_POST, onConnectCloud);
     server.on("/api/pauseCloud", HTTP_POST, onPauseCloud);

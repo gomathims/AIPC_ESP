@@ -29,38 +29,8 @@ static uint8_t bootReason = 0;
 static bool bootPending = true;
 
 // ----------------------------------------------------------------------------
-static const char *evName(uint8_t ev) {
-    switch (ev) {
-        case EV_BOOT:         return "WiFi module restarted";
-        case EV_R_MAIN:       return "R switched";
-        case EV_Y_MAIN:       return "Y switched";
-        case EV_B_MAIN:       return "B switched";
-        case EV_YR_AUX:       return "Y - R switched";
-        case EV_BR_AUX:       return "B - R switched";
-        case EV_RY_AUX:       return "R - Y switched";
-        case EV_BY_AUX:       return "B - Y switched";
-        case EV_RB_AUX:       return "R - B switched";
-        case EV_YB_AUX:       return "Y - B switched";
-        case EV_OVERLOAD_R:   return "R phase overload: R main load switched OFF";
-        case EV_OVERLOAD_Y:   return "Y phase overload: Y main load switched OFF";
-        case EV_OVERLOAD_B:   return "B phase overload: B main load switched OFF";
-        case EV_STM_RESTART:  return "Main module restarted";
-        case EV_UPS_MAIN:     return "UPS switched";
-        case EV_UPS_AUX:      return "UPS charge-In switched";
-        case EV_OVERLOAD_INV: return "Inverter overload: inverter tripped";
-        case EV_OVERPOWER_INV: return "Inverter over power: inverter tripped";
-        case EV_OVERLOAD_RY:  return "R phase overload: load reduced, Y switchover tripped";
-        case EV_OVERLOAD_RB:  return "R phase overload: load reduced, B switchover tripped";
-        case EV_OVERLOAD_YR:  return "Y phase overload: load reduced, R switchover tripped";
-        case EV_OVERLOAD_YB:  return "Y phase overload: load reduced, B switchover tripped";
-        case EV_OVERLOAD_BY:  return "B phase overload: load reduced, Y switchover tripped";
-        case EV_OVERLOAD_BR:  return "B phase overload: load reduced, R switchover tripped";
-        case EV_NO_CHANGEOVER: return "Changeover not possible";
-        case EV_OVERLOAD_CLEARED: return "Overload fault cleared";
-        case EV_INV_NO_CAPACITY: return "Inverter cannot take load";
-        default:              return "Event";
-    }
-}
+// Event texts live in the web UI (EV_MSG in app.js / log.html) and the cloud
+// dashboard widget; the firmware only stores and forwards codes / flag bits.
 
 // Human-readable ESP8266 reset reason (matches the map in app.js).
 static const char *resetReasonName(uint8_t rc) {
@@ -119,12 +89,10 @@ static void appendRec(uint8_t ev, uint8_t aux, uint32_t ts) {
         f.close();
     }
 
-    // Mirror to the cloud only after the record is safely in flash.
-    if (written) {
-        if (ev == EV_BOOT) {
-            cloudLogf("[BOOT] device restarted (%s)", resetReasonName(aux));
-        }
-        cloudPublishEvent(ev, evName(ev));
+    // Events reach the cloud as raw STM flag frames (main.cpp), not as text.
+    // Only the WiFi module restart reason is mirrored, as a log line.
+    if (written && ev == EV_BOOT) {
+        cloudLogf("[BOOT] device restarted (%s)", resetReasonName(aux));
     }
 }
 

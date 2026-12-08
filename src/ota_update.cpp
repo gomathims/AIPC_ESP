@@ -12,6 +12,13 @@
 #define THINGSBOARD_SERVER_URL "https://iot.eviqtech.com"
 #endif
 
+// Cloud OTA only accepts a firmware package whose ThingsBoard "Title" is exactly this
+// (case-insensitive). Firmware assigned for another product (e.g. SuperSmart/SWIGO,
+// ESP32) on a shared device profile is then ignored. Set in platformio.ini.
+#ifndef OTA_FW_TITLE
+#define OTA_FW_TITLE "AIPC_ESP"
+#endif
+
 // ThingsBoard topics
 static const char *TB_ATTR_TOPIC     = "v1/devices/me/attributes";
 static const char *TB_TELE_TOPIC     = "v1/devices/me/telemetry";
@@ -65,6 +72,8 @@ void confirmFirmwareValid() {
 
 bool isOTAUpdateAvailable() {
     if (targetFirmware.version[0] == '\0') return false;
+    // Guard 1: only firmware made for this product.
+    if (strcasecmp(targetFirmware.title, OTA_FW_TITLE) != 0) return false;
 
     const char *vStr = targetFirmware.version;
     while (*vStr && !isdigit(*vStr)) vStr++;
@@ -141,17 +150,16 @@ static void parseFirmwareKeys(JsonObject obj) {
 
     if (hasUpdate) {
         targetFirmware.available = isOTAUpdateAvailable();
-        cloudLogf("[OTA] fw assigned: %s v%s available=%d",
-                  targetFirmware.title, targetFirmware.version, targetFirmware.available);
-        publishOTAAttributes();
-
-        if (targetFirmware.available && otaState == OTA_IDLE) {
-            otaState = OTA_DOWNLOADING;
-            otaProgress = 0;
-            otaErrorMessage[0] = '\0';
-            cloudLogf("[OTA] auto-update starting -> v%s", targetFirmware.version);
-            publishOTAAttributes();
+        if (strcasecmp(targetFirmware.title, OTA_FW_TITLE) != 0) {
+            cloudLogf("[OTA] ignored fw '%s' v%s: not for this product (expects '%s')",
+                      targetFirmware.title, targetFirmware.version, OTA_FW_TITLE);
+        } else {
+            cloudLogf("[OTA] fw assigned: %s v%s available=%d",
+                      targetFirmware.title, targetFirmware.version, targetFirmware.available);
         }
+        publishOTAAttributes();
+        // Guard 2: no automatic install. The update starts only on the "startOTA" RPC
+        // (handleStartOTARpc), the same as the SWIGO firmware.
     }
 }
 
@@ -276,8 +284,29 @@ bool performOTAUpdate() {
 
     while (http.connected() && (contentLength <= 0 || totalWritten < contentLength)) {
         size_t avail = stream->available();
+        // Wait for the full image header before the first write (checked below).
+        if (totalWritten == 0 && avail > 0 && avail < 16) { yield(); delay(1); continue; }
         if (avail > 0) {
             int bytesRead = stream->readBytes(buffer, avail > sizeof(buffer) ? sizeof(buffer) : avail);
+            // Guard 3: before anything is written to flash, make sure this is an ESP8266
+            // image. ESP8266 and ESP32 images both start with 0xE9, but in an ESP8266
+            // image bytes 8..11 are the first segment's load address (eboot, in IRAM
+            // 0x4010xxxx); in an ESP32 image they are the extended header (0xEE ...).
+            if (totalWritten == 0 && bytesRead >= 16) {
+                uint32_t loadAddr = (uint32_t)buffer[8] | ((uint32_t)buffer[9] << 8) |
+                                    ((uint32_t)buffer[10] << 16) | ((uint32_t)buffer[11] << 24);
+                if (buffer[0] != 0xE9 || loadAddr < 0x40100000UL || loadAddr > 0x4010FFFFUL) {
+                    otaState = OTA_FAILED;
+                    snprintf(otaErrorMessage, sizeof(otaErrorMessage),
+                             "Rejected: not an ESP8266 firmware image (hdr %02X, addr %08lX)",
+                             buffer[0], (unsigned long)loadAddr);
+                    cloudLogf("[OTA] %s", otaErrorMessage);
+                    Update.end();   // nothing written yet; drops the update
+                    http.end();
+                    publishOTAAttributes();
+                    return false;
+                }
+            }
             if (bytesRead > 0) {
                 if (Update.write(buffer, bytesRead) != (size_t)bytesRead) {
                     otaState = OTA_FAILED;

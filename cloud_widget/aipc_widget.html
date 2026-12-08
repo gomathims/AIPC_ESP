@@ -1,0 +1,37 @@
+<div class="aipc">
+  <!-- Header: logo, title (system alarms show here), clock -->
+  <div class="aipc-hdr">
+    <span class="aipc-logo">EVIQtech</span>
+    <span class="aipc-title">AIPC Monitor</span>
+    <select class="aipc-devsel" title="Device" style="display:none"></select>
+    <span class="aipc-clock">--:--:--</span>
+  </div>
+
+  <!-- L1 / L2 / L3 tiles, built by the script -->
+  <div class="aipc-tiles"></div>
+
+  <!-- Inverter strip -->
+  <div class="aipc-inv">
+    <div class="aipc-inv-badge"><span class="aipc-inv-name">INV</span></div>
+    <div class="aipc-inv-state"></div>
+    <div class="aipc-inv-f"><span class="lbl">V</span><span class="val" data-f="v">--</span></div>
+    <div class="aipc-inv-f"><span class="lbl">A</span><span class="val" data-f="i">--</span></div>
+    <div class="aipc-inv-f"><span class="lbl">W</span><span class="val" data-f="p">--</span></div>
+    <div class="aipc-inv-f"><span class="lbl">kWh</span><span class="val" data-f="c">--</span></div>
+  </div>
+
+  <!-- Footer: device name, last update, LIVE / NO DATA -->
+  <div class="aipc-ftr">
+    <span class="aipc-dev"></span>
+    <span class="aipc-upd"></span>
+    <span class="aipc-batt" title="RTC coin battery">Bat --</span>
+    <span class="aipc-live off">NO DATA</span>
+  </div>
+
+  <!-- Logs -->
+  <div class="aipc-tabs">
+    <button class="aipc-tab on" data-tab="ev">Events</button>
+    <button class="aipc-tab" data-tab="log">Device log</button>    <button class="aipc-refresh" title="Refresh">&#x21bb;</button>
+  </div>
+  <div class="aipc-panel" data-panel="ev"><div class="aipc-empty">Loading events…</div></div>
+  <div class="aipc-panel" data-panel="log" style="display:none"><div class="aipc-empty">Loading log…</div></div></div>

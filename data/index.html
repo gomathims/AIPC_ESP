@@ -148,13 +148,19 @@
               </div>
               <p id="alertMsg" class="ca-msg"></p>
             </div>
-            <!-- Overload trip notice (d.al bits 0..10): no PIN, cleared by the STM reset buttons -->
+            <!-- Overload trip notice (d.al bits 0..10): reset with the PIN here (userFlags bit1)
+                 or with SW1 + SW2 on the main module -->
             <div id="tripPop" class="chg-alert" role="alert">
               <div class="ca-head">
                 <img src="images/alert.svg" alt="Alert" />
                 <span class="ca-title">Overload trip</span>
               </div>
               <div id="tripText" class="ca-text"></div>
+              <div class="ca-row">
+                <input type="password" id="tripPin" inputmode="numeric" maxlength="4" placeholder="PIN" autocomplete="off" />
+                <button type="button" id="tripOk" onclick="resetOverload()">Reset</button>
+              </div>
+              <p id="tripMsg" class="ca-msg"></p>
             </div>
             <svg class="flow-svg" viewBox="0 0 400 269" role="img" aria-label="Power flow: supply lines to outputs">
               <defs>

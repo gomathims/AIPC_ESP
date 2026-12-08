@@ -142,7 +142,7 @@ static void userFlagsUartSend(){
     Serial.write(frame, USER_FLAGS_FRAME_LEN);
     Serial.flush();
     delay(50);                      // idle gap, so the STM gets it as its own frame
-    userFlags &= ~USER_FLAG_ACK;    // one-shot; the other bits keep their value
+    userFlags &= ~(USER_FLAG_ACK | USER_FLAG_OVL_RESET);   // one-shot; the other bits keep their value
 }
 
 static void timeSyncUartSend(){
@@ -221,28 +221,79 @@ static const uint8_t STM_BIT_TO_EV[] = {
 // "Overload fault cleared" row is logged when the last of them goes back to 0.
 #define STM_OVERLOAD_MASK 0x003FF800UL
 
+// Event text per flag bit, for the cloud "eventMessage" (same wording as the web
+// Log page / EV_MSG in app.js). Kept in flash.
+static const char EVT_0[]  PROGMEM = "R switched";
+static const char EVT_1[]  PROGMEM = "Y switched";
+static const char EVT_2[]  PROGMEM = "B switched";
+static const char EVT_3[]  PROGMEM = "Y - R switched";
+static const char EVT_4[]  PROGMEM = "B - R switched";
+static const char EVT_5[]  PROGMEM = "R - Y switched";
+static const char EVT_6[]  PROGMEM = "B - Y switched";
+static const char EVT_7[]  PROGMEM = "R - B switched";
+static const char EVT_8[]  PROGMEM = "Y - B switched";
+static const char EVT_9[]  PROGMEM = "UPS switched";
+static const char EVT_10[] PROGMEM = "UPS charge-In switched";
+static const char EVT_11[] PROGMEM = "R phase overload: R main load switched OFF";
+static const char EVT_12[] PROGMEM = "R phase overload: load reduced, Y switchover tripped";
+static const char EVT_13[] PROGMEM = "R phase overload: load reduced, B switchover tripped";
+static const char EVT_14[] PROGMEM = "Y phase overload: Y main load switched OFF";
+static const char EVT_15[] PROGMEM = "Y phase overload: load reduced, R switchover tripped";
+static const char EVT_16[] PROGMEM = "Y phase overload: load reduced, B switchover tripped";
+static const char EVT_17[] PROGMEM = "B phase overload: B main load switched OFF";
+static const char EVT_18[] PROGMEM = "B phase overload: load reduced, Y switchover tripped";
+static const char EVT_19[] PROGMEM = "B phase overload: load reduced, R switchover tripped";
+static const char EVT_20[] PROGMEM = "Inverter overload: inverter tripped";
+static const char EVT_21[] PROGMEM = "Inverter over power: inverter tripped";
+static const char EVT_22[] PROGMEM = "Changeover not possible";
+static const char EVT_23[] PROGMEM = "Inverter cannot take load";
+static const char *const EVT_TXT[] PROGMEM = {
+    EVT_0, EVT_1, EVT_2, EVT_3, EVT_4, EVT_5, EVT_6, EVT_7, EVT_8, EVT_9, EVT_10, EVT_11,
+    EVT_12, EVT_13, EVT_14, EVT_15, EVT_16, EVT_17, EVT_18, EVT_19, EVT_20, EVT_21, EVT_22, EVT_23
+};
+
+// Append "; <text><suffix>" to the event message (truncated safely when full).
+static void evAppend(char *buf, size_t size, const char *textP, const char *suffix) {
+    size_t n = strlen(buf);
+    if (n && n + 2 < size) { strcat(buf, "; "); n += 2; }
+    if (n + 1 < size) strncat_P(buf, textP, size - n - 1);
+    n = strlen(buf);
+    if (suffix && n + 1 < size) strncat(buf, suffix, size - n - 1);
+}
+
 static void processStmEvent(const event &e) {
     uint32_t flag = (uint32_t)e.carryEventFlag;
     uint32_t ts = (uint32_t)e.carryEventTime;
     uint32_t changed = flag ^ lastStmEventFlag;
+    char msg[240] = "";   // decoded events of this frame, for the cloud
 
     for (uint8_t bit = 0; bit < sizeof(STM_BIT_TO_EV); bit++) {
         if (changed & (1UL << bit)) {
             bool active = (flag & (1UL << bit)) != 0;
             if (!active && ((1UL << bit) & STM_OVERLOAD_MASK)) continue;
             logEventAt(STM_BIT_TO_EV[bit], active ? 1 : 0, ts);
+            const char *txt = (const char *)pgm_read_ptr(&EVT_TXT[bit]);
+            if (bit <= 10)      evAppend(msg, sizeof(msg), txt, active ? " ON" : " OFF");
+            else if (bit <= 21) evAppend(msg, sizeof(msg), txt, nullptr);
+            else                evAppend(msg, sizeof(msg), txt, active ? " - alert" : " - cleared");
         }
     }
     // Not on an STM restart: there the flags are lost, nobody reset the fault.
     if ((lastStmEventFlag & STM_OVERLOAD_MASK) && !(flag & STM_OVERLOAD_MASK) &&
         !(flag & (1UL << STM_EV_RESTART_BIT))) {
         logEventAt(EV_OVERLOAD_CLEARED, 0, ts);
+        evAppend(msg, sizeof(msg), PSTR("Overload fault cleared"), nullptr);
     }
     // Restart is a one-shot pulse from the STM32 (set then cleared on its side);
     // so every frame carrying it is one restart, and its clearing is not logged.
     if (flag & (1UL << STM_EV_RESTART_BIT)) {
         logEventAt(EV_STM_RESTART, 0, ts);
+        evAppend(msg, sizeof(msg), PSTR("Main module restarted"), nullptr);
     }
+
+    // Every STM event frame goes to the cloud: flags + time (decoded by the dashboard
+    // widget), plus the same events as text and the readings at this moment.
+    cloudPublishStmEvent(flag, lastStmEventFlag, ts, msg);
 
     lastStmEventFlag = flag;
     stmAlarm = (uint16_t)((flag >> 11) & 0x1FFF);   // bits 11..23, see meter_state.h

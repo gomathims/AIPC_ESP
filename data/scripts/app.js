@@ -162,14 +162,40 @@ function updateTrip(al) {
   }
   if (auxTrip.length) tripped.push("the <b>" + auxTrip.join(", ") + "</b> aux relay" + (auxTrip.length > 1 ? "s" : ""));
   if ((al >> 9) & 3) tripped.push("the <b>inverter</b>");
-  if (!tripped.length) { box.style.display = "none"; return; }
+  if (!tripped.length) {
+    box.style.display = "none";
+    $("tripMsg").textContent = "";
+    if ($("tripPin")) $("tripPin").value = "";
+    return;
+  }
   var plural = tripped.length > 1 || mainTrip.length > 1 || auxTrip.length > 1;
   var t = tripped.length > 1 ? tripped.slice(0, -1).join(", ") + " and " + tripped[tripped.length - 1]
                              : tripped[0];
   t += plural ? " are" : " is";
   $("tripText").innerHTML = t.charAt(0).toUpperCase() + t.slice(1) + " tripped on overload." +
-    " Reduce the load, then hold <b>SW1 + SW2 for 3 seconds</b> on the main module to reset it.";
+    " Reduce the load, then enter the PIN and press <b>Reset</b>" +
+    " (or hold <b>SW1 + SW2 for 3 seconds</b> on the main module).";
   box.style.display = "block";
+}
+
+// Ask the STM to reset the overload trip (userFlags bit1). The box closes by itself
+// when the STM clears the overload bits; if the load is still too high it trips again.
+var tripBusy = false;
+function resetOverload() {
+  if (tripBusy) return;
+  var pinEl = $("tripPin"), pin = pinEl ? pinEl.value.trim() : "";
+  if (!/^\d{4}$/.test(pin)) { setMsg("tripMsg", "Enter your 4-digit PIN.", false); return; }
+  tripBusy = true;
+  if ($("tripOk")) $("tripOk").disabled = true;
+  setMsg("tripMsg", "Sending…", true);
+  fetch("/api/resetOverload", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ authPin: pin }) })
+    .then(guard)
+    .then(function (r) { return r.text().then(function (t) {
+      setMsg("tripMsg", r.ok ? "Reset sent. Waiting for the main module…" : t, r.ok);
+      if (r.ok && pinEl) pinEl.value = "";
+    }); })
+    .catch(function () { setMsg("tripMsg", "Request failed.", false); })
+    .then(function () { tripBusy = false; if ($("tripOk")) $("tripOk").disabled = false; });
 }
 
 function updateAlert(al) {

@@ -24,6 +24,11 @@
     .login-input:focus { border-color: #2e7d32; }
     .login-eye { cursor: pointer; color: #999; display: flex; align-items: center; }
     .login-eye svg { width: 20px; height: 20px; }
+    .login-remember {
+      font-size: .82rem; cursor: pointer; display: flex; align-items: center;
+      gap: 5px; color: #666; margin: 14px 0;
+    }
+    .login-remember input { accent-color: #2e7d32; }
     .login-submit-btn {
       display: block; width: 100%; background: #2e3b2e; color: #fff; border: none;
       border-radius: 4px; font-size: .95rem; font-weight: 600; cursor: pointer; padding: 9px 12px;
@@ -61,6 +66,10 @@
               </span>
             </div>
           </div>
+          <label class="login-remember">
+            <input type="checkbox" id="rememberPin" />
+            Remember PIN
+          </label>
           <input type="button" id="submitPin" class="login-submit-btn" value="Unlock" />
           <p id="error-msg"></p>
         </div>
@@ -81,6 +90,15 @@
       }
     }).catch(function () {});
 
+    // Restore the saved PIN if "Remember PIN" was ticked last time.
+    (function () {
+      var savedPin = localStorage.getItem("devicePin");
+      if (savedPin && localStorage.getItem("rememberPin") === "true") {
+        document.getElementById("pin").value = savedPin;
+        document.getElementById("rememberPin").checked = true;
+      }
+    })();
+
     function doLogin() {
       var pin = document.getElementById("pin").value;
       var msg = document.getElementById("error-msg");
@@ -97,6 +115,14 @@
         .then(function (r) { return r.json(); })
         .then(function (d) {
           if (d.success) {
+            // Remember PIN: keep it in this browser only, or forget it if unticked.
+            if (document.getElementById("rememberPin").checked) {
+              localStorage.setItem("devicePin", pin);
+              localStorage.setItem("rememberPin", "true");
+            } else {
+              localStorage.removeItem("devicePin");
+              localStorage.removeItem("rememberPin");
+            }
             window.location.href = "/";
           } else {
             msg.textContent = d.message || "Incorrect PIN.";

@@ -15,6 +15,7 @@
 #include "wifi_portal.h"             // portalWiFiConnected()
 #include "letsencrypt_ca.h"          // LETSENCRYPT_ISRG_ROOT_X1
 #include "ota_update.h"              // processOTASharedAttributes / handleStartOTARpc
+#include "time_util.h"               // GMT_OFFSET_SEC / TS_VALID_MIN
 
 // ---- Cloud endpoints (overridable via build_flags in platformio.ini) ----
 #ifndef THINGSBOARD_SERVER_URL
@@ -255,6 +256,7 @@ static void fillTelemetry(JsonObject v) {
     v["c2"] = round(cumEnergy[1] * 1000.0) / 1000.0;
     v["c3"] = round(cumEnergy[2] * 1000.0) / 1000.0;
     v["c4"] = round(cumEnergy[3] * 1000.0) / 1000.0;
+    v["batt"] = round(bateryVoltag * 100.0) / 100.0;   // RTC coin battery, volts
 }
 
 static void publishTelemetry() {
@@ -316,11 +318,32 @@ void cloudLogf(const char *fmt, ...) {
     cloudLog(String(buf));
 }
 
-void cloudPublishEvent(uint8_t eventCode, const char *eventName) {
+void cloudPublishStmEvent(uint32_t flag, uint32_t prevFlag, uint32_t stmLocalTs, const char *message) {
+    // ThingsBoard ts (UTC ms) from the WiFi module clock, the same clock as the
+    // readings, so the readings snapshot below always lands in order with them.
+    // The event is queued the moment it arrives, so this is the event time even when
+    // it is sent later. evTime keeps the main module's own RTC time for display.
+    // Fallback when the WiFi module clock is not set: the STM time (IST -> UTC).
+    uint64_t ts = cloudEpochMs();
+    if (ts == 0 && stmLocalTs >= TS_VALID_MIN) ts = (uint64_t)(stmLocalTs - GMT_OFFSET_SEC) * 1000ULL;
+    // Two frames in the same second must not share a ts, or ThingsBoard keeps only one.
+    static uint64_t lastEvTs = 0;
     JsonDocument doc;
-    JsonObject v = openTsValues(doc);
-    v["event"] = eventCode;
-    v["eventMessage"] = eventName;
+    JsonObject v;
+    if (ts != 0) {
+        if (ts <= lastEvTs) ts = lastEvTs + 1;
+        lastEvTs = ts;
+        doc["ts"] = ts;
+        v = doc["values"].to<JsonObject>();
+    } else {
+        v = doc.to<JsonObject>();   // no clock at all: server time
+    }
+    v["evFlag"] = flag;
+    v["evPrev"] = prevFlag;
+    v["evTime"] = stmLocalTs;
+    // Readable text + the readings at that moment, for alarm rules, notifications,
+    // exports and the raw telemetry table.
+    if (message && message[0]) v["eventMessage"] = message;
     fillTelemetry(v);
     String out;
     serializeJson(doc, out);
@@ -369,6 +392,9 @@ void serviceCloud() {
 
     mqttClient.loop();
     flushQueue();
+
+    // Readings every 10 s. Events are sent immediately (with the readings at that
+    // moment) by cloudPublishStmEvent(), independent of this cycle.
     if (millis() - lastTelemetry > TELEMETRY_INTERVAL_MS) {
         lastTelemetry = millis();
         publishTelemetry();

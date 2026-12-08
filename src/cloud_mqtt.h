@@ -29,7 +29,14 @@ bool cloudPublish(const char *topic, const char *payload);
 void cloudLog(const String &msg);
 void cloudLogf(const char *fmt, ...);
 
-// Publish a structured device event (e.g. restart) as a timestamped point.
-void cloudPublishEvent(uint8_t eventCode, const char *eventName);
+// Forward one STM32 event frame to the cloud. Sent as one telemetry point:
+//   {"evFlag", "evPrev", "evTime", "eventMessage", v1..c4 (readings at that moment)}
+// The dashboard widget decodes the bits the same way the ESP does (STM_BIT_TO_EV in
+// main.cpp); eventMessage is the same events as text. Buffered while offline.
+//   flag       event flags from this frame
+//   prevFlag   flags from the previous frame (changed bits = flag ^ prevFlag)
+//   stmLocalTs STM RTC time, IST wall-clock "local epoch" (0 if unset)
+//   message    the decoded events, e.g. "R switched ON; Y - R switched OFF" (may be empty)
+void cloudPublishStmEvent(uint32_t flag, uint32_t prevFlag, uint32_t stmLocalTs, const char *message);
 
 #endif // CLOUD_MQTT_H
