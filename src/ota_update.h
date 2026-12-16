@@ -4,19 +4,26 @@
 #include <Arduino.h>
 #include <ArduinoJson.h>
 
-// Cloud (ThingsBoard) firmware-over-the-air for the ESP8266 meter.
+// Cloud (ThingsBoard) over-the-air updates for BOTH processors, kept fully separate:
 //
-// Flow:
-//   1. A firmware package is assigned to the device in ThingsBoard; the server
-//      pushes fw_* shared attributes over MQTT.
-//   2. The device parses them; if the assigned version is NEWER than the compiled
-//      FIRMWARE_MAJOR.MINOR.PATCH it AUTO-STARTS the update (no button).
-//   3. performOTAUpdate() streams the binary over HTTPS into the OTA area, verifies
-//      it (MD5 if provided) and reboots.
+//   WiFi module (ESP8266)  = ThingsBoard OTA package type FIRMWARE, title OTA_FW_TITLE
+//                            -> fw_* shared attributes, "startOTA" RPC, /firmware download,
+//                               flashed into the ESP itself (Updater) and rebooted.
+//   Main module (STM32)    = ThingsBoard OTA package type SOFTWARE, title OTA_STM_TITLE
+//                            -> sw_* shared attributes, "startStmOTA" RPC, /software
+//                               download into LittleFS, then sent to the STM over the UART
+//                               (stm_ota.cpp: stage 1 transfer + CRC, stage 2 apply).
 //
-// NOTE: unlike the ESP32 original, the ESP8266 has no A/B partition rollback. A
-// bad image simply fails Update.end()/MD5 and is not applied; a genuinely broken
-// flashed image requires a serial re-flash.
+// Nothing installs by itself: each update starts only from its own button in the cloud
+// widget (its RPC). A package goes ONLY to the processor of its own type, and only if:
+//   1. its title matches that processor (a wrong title is ignored and logged);
+//   2. the downloaded image is really for that processor (ESP: ESP8266 image header;
+//      STM: Cortex-M vector table at STM_APP_BASE) - checked before anything is written;
+//   3. its checksum (MD5 / SHA256 from ThingsBoard) matches.
+// Only one update (ESP or STM, cloud or web) can run at a time.
+//
+// NOTE: the ESP8266 has no A/B rollback. A bad image fails the checks / Update.end()
+// and is not applied.
 
 enum OTAState : uint8_t {
     OTA_IDLE = 0,
@@ -26,23 +33,42 @@ enum OTAState : uint8_t {
     OTA_FAILED = 4
 };
 
+// Main module (STM) cloud update steps, reported as sw_state.
+enum StmCloudState : uint8_t {
+    STMC_IDLE = 0,
+    STMC_DOWNLOADING,   // cloud -> LittleFS
+    STMC_FLASHING,      // LittleFS -> STM bank 2 (stage 1)
+    STMC_APPLYING,      // STM installs it and restarts (stage 2)
+    STMC_UPDATED,
+    STMC_FAILED
+};
+
 struct FirmwareInfo {
     char title[64];
     char version[32];
     uint32_t size;
     char checksum[65];      // MD5=32 hex, SHA256=64 hex
     char checksumAlg[16];   // "MD5", "SHA256", etc.
-    bool available;         // true when fw_* received and version is newer
+    bool available;         // ESP: newer than the running version; STM: differs from the installed one
 };
 
+// WiFi module (ESP)
 extern FirmwareInfo targetFirmware;
 extern volatile OTAState otaState;
 extern volatile uint8_t otaProgress;    // 0-100
 extern char otaErrorMessage[128];
 
+// Main module (STM)
+extern FirmwareInfo targetStmFirmware;
+extern volatile StmCloudState stmCloudState;
+extern volatile uint8_t stmCloudProgress;   // 0-100 within the current step
+extern char stmCloudError[96];
+
 void processOTASharedAttributes(JsonDocument &doc);
-void handleStartOTARpc(const String &requestId);
-bool performOTAUpdate();
+void handleStartOTARpc(const String &requestId);      // "startOTA"    -> WiFi module
+void handleStartStmOTARpc(const String &requestId);   // "startStmOTA" -> main module
+bool performOTAUpdate();      // ESP: run from loop() while otaState == OTA_DOWNLOADING
+bool performStmOTAUpdate();   // STM: run from loop() while stmCloudState == STMC_DOWNLOADING
 bool isOTAUpdateAvailable();
 void publishOTAAttributes();
 void requestOTASharedAttributes();

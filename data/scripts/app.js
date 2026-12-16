@@ -96,7 +96,7 @@ function drawAlarms(al) {
       // Box blinks only for the main relay overload; an aux relay overload (this line
       // feeding another output) blinks just the _|_ tap line under the box.
       var bits = (al >> (k * 3)) & 7;
-      if (bits & 1) txt = "L" + (k + 1) + " OVERLOAD";
+      if (bits & 1) txt = "RYB".charAt(k) + " OVERLOAD";   // supply boxes are named R / Y / B
       var tap = $("tap" + (k + 1));
       if (tap) tap.classList.toggle("alarm", !!(bits & 6));
     } else {
@@ -251,11 +251,158 @@ var FLOWS = [
   ["fl30", "fl31", "fl32"]   // 9  upsMain: UPS -> R, Y, B
 ];
 
+// Flow line geometry: [id, source x, output x, lane, colour]. A line drops from its source
+// bar (FLOW_Y0), runs across at its lane (units below the bar), then drops into the top of
+// its output box (FLOW_Y1) - straight runs with softly rounded corners (FLOW_R).
+// No mingling: each source's lines leave its bar 18 units apart (wider than the glow),
+// ordered by destination, and they nest instead of crossing: lines to L1 / L3 turn at the
+// upper lane, lines to L2 at the lower lane. Lines sharing a lane never run together
+// (only one source feeds an output; a failed line feeds nothing).
+// Light line colours; the balls use a slightly deeper shade so they stand out on the line.
+var FLOW_COL  = ["#e53935", "#ffb300", "#1e88e5", "#43a047"];   // R, Y, B, INV
+var FLOW_BALL = ["#b71c1c", "#e65100", "#0d47a1", "#1b5e20"];
+var LANE_UP = 22, LANE_LO = 46;
+var FLOW_PATHS = [
+  ["fl00",  50,  50,       0, 0],   // R   -> L1 output (left, straight down)
+  ["fl01",  68, 200, LANE_LO, 0],   // R   -> L2
+  ["fl02",  86, 350, LANE_UP, 0],   // R   -> L3
+  ["fl10", 132,  50, LANE_UP, 1],   // Y   -> L1
+  ["fl11", 150, 200, LANE_LO, 1],   // Y   -> L2 output (centre)
+  ["fl12", 168, 350, LANE_UP, 1],   // Y   -> L3
+  ["fl20", 214,  50, LANE_UP, 2],   // B   -> L1
+  ["fl21", 232, 200, LANE_LO, 2],   // B   -> L2
+  ["fl22", 250, 350, LANE_UP, 2],   // B   -> L3 output (right)
+  ["fl30", 314,  50, LANE_UP, 3],   // INV -> L1
+  ["fl31", 332, 200, LANE_LO, 3],   // INV -> L2
+  ["fl32", 350, 350,       0, 3]    // INV -> L3 (straight down)
+];
+var FLOW_Y0 = 218;   // source bars (under the supply boxes)
+var FLOW_Y1 = 288;   // top of the output boxes: lines join the box, no arrow head
+var FLOW_R  = 8;     // corner rounding (0 = sharp right angles)
+var FLOW_BALLS = 3;    // balls per line, evenly spaced
+var FLOW_SPEED = 40;   // ball speed in drawing units per second (lower = slower)
+
+var FLOW_VB_W = 400;   // SVG viewBox width (the balls overlay is scaled from it)
+
+// One line: the SVG path, plus a fine list of points along it (for the balls).
+function flowGeom(xs, xo, laneOff) {
+  var y0 = FLOW_Y0, y1 = FLOW_Y1;
+  if (xs === xo) return { d: "M" + xs + " " + y0 + " V" + y1, poly: [[xs, y0], [xs, y1]] };
+  var lane = y0 + laneOff, dir = xo > xs ? 1 : -1;
+  var r = Math.min(FLOW_R, Math.abs(xo - xs) / 2, laneOff, y1 - lane);
+  var d = "M" + xs + " " + y0 + " V" + (lane - r) +
+          " Q" + xs + " " + lane + " " + (xs + dir * r) + " " + lane +
+          " H" + (xo - dir * r) +
+          " Q" + xo + " " + lane + " " + xo + " " + (lane + r) +
+          " V" + y1;
+  var poly = [[xs, y0], [xs, lane - r]];
+  function quad(p0, c, p1) {
+    for (var i = 1; i <= 8; i++) {
+      var t = i / 8, u = 1 - t;
+      poly.push([u * u * p0[0] + 2 * u * t * c[0] + t * t * p1[0],
+                 u * u * p0[1] + 2 * u * t * c[1] + t * t * p1[1]]);
+    }
+  }
+  quad([xs, lane - r], [xs, lane], [xs + dir * r, lane]);
+  poly.push([xo - dir * r, lane]);
+  quad([xo - dir * r, lane], [xo, lane], [xo, lane + r]);
+  poly.push([xo, y1]);
+  return { d: d, poly: poly };
+}
+
+// Points evenly spaced ALONG a polyline (by length), so the balls keep a steady speed.
+function flowPoints(poly, count) {
+  var acc = [0], N = poly.length - 1;
+  for (var i = 1; i <= N; i++) {
+    acc.push(acc[i - 1] + Math.hypot(poly[i][0] - poly[i - 1][0], poly[i][1] - poly[i - 1][1]));
+  }
+  var total = acc[N], pts = [], j = 0;
+  for (var k = 0; k <= count; k++) {
+    var want = total * k / count;
+    while (j < N - 1 && acc[j + 1] < want) j++;
+    var seg = acc[j + 1] - acc[j], f = seg ? (want - acc[j]) / seg : 0;
+    pts.push([poly[j][0] + (poly[j + 1][0] - poly[j][0]) * f,
+              poly[j][1] + (poly[j + 1][1] - poly[j][1]) * f]);
+  }
+  return { pts: pts, len: total };
+}
+
+// Lines are drawn in the SVG. The balls are small HTML dots in an overlay above it,
+// moved with CSS transform keyframes: the phone's GPU moves them without repainting
+// the diagram (SVG animateMotion repainted the whole SVG every frame = jerky on
+// phones). Only the balls of lines that are ON exist in the page (drawFlows).
+var flowCss = "", flowInfo = {};
+function buildFlows() {
+  var host = $("flows"), over = $("flowBalls");
+  if (!host || !over) return;
+  var NS = "http://www.w3.org/2000/svg";
+  FLOW_PATHS.forEach(function (f) {
+    var id = f[0], col = FLOW_COL[f[4]];
+    var geo = flowGeom(f[1], f[2], f[3]), d = geo.d;
+    var g = document.createElementNS(NS, "g");
+    g.setAttribute("id", id); g.setAttribute("class", "flw off");
+    [["fl-glow", d], ["fl", d]].forEach(function (p) {
+      var e = document.createElementNS(NS, "path");
+      e.setAttribute("class", p[0]); e.setAttribute("d", p[1]); e.setAttribute("stroke", col);
+      g.appendChild(e);
+    });
+    host.appendChild(g);
+
+    // Ball keyframes along this line (whole units, translate only = GPU friendly).
+    var STOPS = 80;   // enough stops that the balls follow the rounded corners
+    var fp = flowPoints(geo.poly, STOPS), kf = "@keyframes fb_" + id + "{";
+    fp.pts.forEach(function (p, i) {
+      kf += (i * 100 / STOPS).toFixed(2) + "%{transform:translate(" + p[0].toFixed(1) + "px," + p[1].toFixed(1) + "px)}";
+    });
+    flowCss += kf + "}";
+    flowInfo[id] = { dur: Math.max(2.4, fp.len / FLOW_SPEED), col: FLOW_BALL[f[4]], on: false };
+  });
+  var st = document.createElement("style");
+  st.textContent = flowCss;
+  document.head.appendChild(st);
+
+  fitFlowBalls();
+  window.addEventListener("resize", fitFlowBalls);
+}
+
+// Scale the 400-unit balls overlay to the SVG's real width (only when it changed).
+var flowFitW = 0;
+function fitFlowBalls() {
+  var wrap = $("flowWrap"), over = $("flowBalls");
+  var w = wrap ? wrap.clientWidth : 0;   // 0 while the Home tab is hidden
+  if (!w || w === flowFitW) return;
+  flowFitW = w;
+  over.style.transform = "scale(" + (w / FLOW_VB_W) + ")";
+}
+buildFlows();   // app.js is loaded with defer: the SVG is already in the page
+
+function setFlowBalls(id, on) {
+  var info = flowInfo[id], over = $("flowBalls");
+  if (!info || !over || info.on === on) return;   // no change: keep the running animation
+  info.on = on;
+  var grp = $("fb_" + id);
+  if (!on) { if (grp) grp.parentNode.removeChild(grp); return; }
+  grp = document.createElement("div");
+  grp.id = "fb_" + id;
+  for (var n = 0; n < FLOW_BALLS; n++) {
+    var b = document.createElement("i");
+    b.className = "fb";
+    b.style.background = info.col;
+    b.style.animation = "fb_" + id + " " + info.dur.toFixed(2) + "s linear " +
+                        (-info.dur * n / FLOW_BALLS).toFixed(2) + "s infinite";
+    grp.appendChild(b);
+  }
+  over.appendChild(grp);
+}
+
 function drawFlows(rs) {
+  fitFlowBalls();
   for (var b = 0; b < FLOWS.length; b++) {
+    var on = !!((rs >> b) & 1);
     for (var k = 0; k < FLOWS[b].length; k++) {
       var el = $(FLOWS[b][k]);
-      if (el) el.classList.toggle("off", !((rs >> b) & 1));
+      if (el) el.classList.toggle("off", !on);
+      setFlowBalls(FLOWS[b][k], on);
     }
   }
 }
@@ -749,8 +896,8 @@ function stm32Update(e) {
 var EV_MSG = {
   0: "WiFi module restarted",
   1: "R switched", 2: "Y switched", 3: "B switched",
-  4: "Y - R switched", 5: "B - R switched", 6: "R - Y switched",
-  7: "B - Y switched", 8: "R - B switched", 9: "Y - B switched",
+  4: "Y -> R switched", 5: "B -> R switched", 6: "R -> Y switched",
+  7: "B -> Y switched", 8: "R -> B switched", 9: "Y -> B switched",
   10: "R phase overload: R main load switched OFF", 11: "Y phase overload: Y main load switched OFF", 12: "B phase overload: B main load switched OFF",
   13: "Main module restarted",
   14: "UPS switched", 15: "UPS charge-In switched", 16: "Inverter overload: inverter tripped",

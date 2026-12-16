@@ -26,7 +26,8 @@ extern bool timesynced;
 static inline bool localTimeNow(struct tm *out) {
     time_t now = time(nullptr);
     if (now < (time_t)TS_VALID_MIN) return false;
-    localtime_r(&now, out);
+    time_t local = now + GMT_OFFSET_SEC;
+    gmtime_r(&local, out);
     return (out->tm_year >= 120);   // year >= 2020
 }
 

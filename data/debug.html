@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="stylesheet" href="css/style.css?##VERSION##" />
+  <link rel="stylesheet" href="css/style_additional.css?##VERSION##" />
+  <link rel="icon" href="favicon.ico" type="image/x-icon" />
+  <title>Debug Log — Meter</title>
+</head>
+
+<body>
+  <div class="main-container">
+    <header class="nav-bar">
+      <a href="/" style="float:left;"><img src="images/logo.png" class="logo" onerror="this.style.display='none'" /></a>
+      <br clear="all" />
+      <hr style="margin:5px 0; border-top:1px solid #ccc;" />
+      <h2 class="wpg-heading" id="switchNameText">Meter</h2>
+    </header>
+
+    <div class="page" style="margin-top:6.5rem;">
+      <div class="padding-outer">
+        <a href="/" style="font-size:.8rem; color:#1565c0; text-decoration:none;">‹ Back</a>
+        <a href="log.html" style="font-size:.8rem; color:#1565c0; text-decoration:none; float:right;">Event Log ›</a>
+        <br clear="all" />
+        <h4 class="main-heading" style="float:left;">Debug Log</h4>
+        <div style="float:right;">
+          <input type="button" class="cn button" value="Refresh" onclick="loadLogs()" />
+        </div>
+        <br clear="all" />
+        <style>
+          .pager { display:flex; align-items:center; justify-content:center; gap:4px; margin:10px 0; flex-wrap:wrap; }
+          .pager button { border:1px solid #cfd8dc; background:#fff; color:#1565c0; border-radius:6px;
+                          padding:4px 9px; font-size:.78rem; cursor:pointer; }
+          .pager button:disabled { color:#bbb; cursor:default; }
+          .pager .pi { font-size:.78rem; color:#555; margin:0 6px; white-space:nowrap; }
+        </style>
+        <div class="pager" id="pagerTop"></div>
+        <div id="logContent" class="cn" style="font-size:.82rem;">Loading…</div>
+        <div class="pager" id="pagerBottom"></div>
+        <p id="logMsg" class="cn" style="min-height:16px;"></p>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // Codes match debug_log.h (DebugEvent).
+    var RESET_MSG = { 0: "Power on", 1: "Hardware watchdog", 2: "Exception", 3: "Software watchdog",
+                      4: "Software restart", 5: "Wake from deep sleep", 6: "External reset" };
+    var WIFI_ST = { 1: "network not found", 4: "connection failed", 6: "wrong password", 7: "no answer from router" };
+    var MQTT_ST = { "-4": "server timeout", "-3": "connection lost", "-2": "server not reachable", "-1": "disconnected",
+                    1: "bad protocol", 2: "client ID rejected", 3: "server unavailable", 4: "bad access token", 5: "not authorised" };
+    var RTC_WHY = { 1: "user login", 2: "internet connected", 3: "hourly sync" };
+    var SETTING = { 1: "WiFi network saved", 2: "Device name changed", 3: "AP password changed", 4: "PIN changed",
+                    5: "Protection settings saved", 6: "WiFi disconnected by user (AP only)" };
+    var STM_RES = { 0: "OK", 1: "no firmware staged", 2: "main module did not answer", 3: "could not read the image",
+                    4: "transfer stalled", 5: "main module rejected the image", 6: "main module did not restart",
+                    7: "firmware built for the wrong address" };
+
+    function volts(cv) { return (cv / 100).toFixed(2) + " V"; }
+    function dur(s) {
+      var a = Math.abs(s);
+      if (a < 120) return a + " s";
+      if (a < 7200) return Math.round(a / 60) + " min";
+      if (a < 172800) return (a / 3600).toFixed(1) + " h";
+      return Math.round(a / 86400) + " days";
+    }
+
+    function describe(e) {
+      var a = e.a, v = e.v;
+      switch (e.c) {
+        case 1:  return "WiFi module started (" + (RESET_MSG[a] || "unknown reset") + ")";
+        case 10: return "Login";
+        case 11: return "Login failed: wrong PIN";
+        case 12: return "Logout";
+        case 13: return "Alert acknowledged (load reduced)";
+        case 14: return "Overload trip reset sent";
+        case 15: return "Cumulative energy reset to 0";
+        case 16: return "Event log cleared";
+        case 17: return SETTING[a] || ("Setting changed (" + a + ")");
+        case 18: return "Restart requested";
+        case 20: return "Connecting to WiFi";
+        case 21: return "WiFi connected (signal " + v + " dBm)";
+        case 22: return "WiFi connect failed: " + (WIFI_ST[a] || ("status " + a)) + " (retrying, AP stays on)";
+        case 23: return "WiFi connection lost (reconnecting)";
+        case 30: return "Access point started (" + (a ? "password protected" : "open, no password") + ")";
+        case 31: return "Device joined the AP (" + v + " connected)";
+        case 32: return "Device left the AP (" + v + " connected)";
+        case 40: return "Internet time received";
+        case 41: return "Time sent to main module RTC (" + (RTC_WHY[a] || "request") + ")";
+        case 42: return "Time not sent to RTC: WiFi module clock not set (" + (RTC_WHY[a] || "request") + ")";
+        case 43: return "RTC FAILED: main module time not set, battery " + volts(v) + " (cloud uses server time)";
+        case 44: return "RTC time mismatch: RTC " + dur(v) + (v < 0 ? " behind" : " ahead of") + " internet time (cloud uses server time)";
+        case 45: return "INTERNET TIME FAILED: no answer " + v + " s after WiFi connected (RTC not verified)";
+        case 46: return "RTC time OK again (difference " + dur(v) + ")";
+        case 50: return "RTC battery LOW: " + volts(v) + " (replace the coin cell)";
+        case 51: return "RTC battery OK: " + volts(v);
+        case 60: return "Cloud connected";
+        case 61: return "Cloud connect failed: " + (MQTT_ST[v] || ("state " + v)) + " (retrying)";
+        case 62: return "Cloud connection lost";
+        case 63: return "Cloud registration: " + (v === 200 ? "OK" : "HTTP " + v);
+        case 64: return "Device removed from cloud by user";
+        case 70:
+          if (a === 1) return "WiFi module update (local page): " + (v ? "OK, restarting" : "failed");
+          if (a === 8) return "WiFi module update (local page) started";
+          if (a === 9) return "Main module update (local page) started";
+          if (a === 10) return (v === 2 ? "Main module" : "WiFi module") + " update (local page) refused: wrong PIN";
+          if (a === 2) return "WiFi module update from cloud started";
+          if (a === 3) return "WiFi module update from cloud failed";
+          if (a === 4 || a === 5)
+            return "Main module update (local page, " + (a === 4 ? "upload" : "install") + "): " + (STM_RES[v] || ("error " + v));
+          if (a === 6) return "Main module update from cloud started";
+          if (a === 7) return "Main module update from cloud: " + (v ? "installed" : "failed");
+          return "Firmware update (" + a + ")";
+      }
+      return "Debug event " + e.c;
+    }
+
+    var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    function p2(n) { return (n < 10 ? "0" : "") + n; }
+    function fmtTs(ts) {
+      if (!ts) return "—";
+      var d = new Date(ts * 1000);
+      var date = p2(d.getUTCDate()) + " " + MONTHS[d.getUTCMonth()] + " " + d.getUTCFullYear();
+      var h = d.getUTCHours(), ap = h >= 12 ? "pm" : "am", h12 = (h % 12) || 12;
+      var time = h12 + ":" + p2(d.getUTCMinutes()) + ":" + p2(d.getUTCSeconds()) + " " + ap;
+      return date + "<br>" + time;
+    }
+
+    function guard(r) { if (r.status === 401) { window.location.href = "/"; throw new Error("unauth"); } return r; }
+
+    // ---- 50 logs per page (page 0 = newest) ----
+    var PAGE_SIZE = 50;
+    var logs = [];
+    var page = 0, pages = 1, total = 0;
+    var logBusy = false;
+
+    function loadLogs() {
+      if (logBusy) return;
+      logBusy = true;
+      fetch("/api/getDebugLogs?page=" + page + "&size=" + PAGE_SIZE, { cache: "no-store" }).then(guard)
+        .then(function (r) { return r.json(); })
+        .then(function (res) {
+          logs = res.logs || [];
+          page = Number(res.page) || 0;
+          pages = Math.max(1, Number(res.pages) || 1);
+          total = Number(res.total) || 0;
+          renderLogs();
+          renderPager();
+        })
+        .catch(function () { document.getElementById("logContent").textContent = "Couldn't load the debug log."; })
+        .then(function () { logBusy = false; });
+    }
+
+    function goPage(p) {
+      if (p < 0 || p >= pages || p === page) return;
+      page = p;
+      loadLogs();
+      window.scrollTo(0, 0);
+    }
+
+    function renderPager() {
+      var html = "";
+      if (total > 0) {
+        var from = page * PAGE_SIZE + 1, to = Math.min(total, (page + 1) * PAGE_SIZE);
+        var first = page === 0 ? " disabled" : "", lastDis = page >= pages - 1 ? " disabled" : "";
+        html = '<button onclick="goPage(0)"' + first + '>« First</button>' +
+               '<button onclick="goPage(page-1)"' + first + '>‹ Prev</button>' +
+               '<span class="pi">Page ' + (page + 1) + ' of ' + pages + '<br>' +
+               from + '–' + to + ' of ' + total + ' logs</span>' +
+               '<button onclick="goPage(page+1)"' + lastDis + '>Next ›</button>' +
+               '<button onclick="goPage(pages-1)"' + lastDis + '>Last »</button>';
+      }
+      document.getElementById("pagerTop").innerHTML = html;
+      document.getElementById("pagerBottom").innerHTML = html;
+    }
+
+    function renderLogs() {
+      var box = document.getElementById("logContent");
+      if (!logs.length) { box.textContent = "No debug logs yet."; return; }
+      var html = '<table style="width:100%; border-collapse:collapse; table-layout:fixed;">';
+      logs.forEach(function (e) {
+        html += '<tr style="border-bottom:1px solid #eee;">' +
+          '<td style="width:38%; padding:6px; white-space:nowrap; vertical-align:top; color:#555;">' + fmtTs(e.ts) + '</td>' +
+          '<td style="padding:6px; vertical-align:top;">' + describe(e) + '</td></tr>';
+      });
+      html += "</table>";
+      box.innerHTML = html;
+    }
+
+    fetch("/api/deviceName").then(function (r) { return r.text(); }).then(function (n) {
+      if (n) { document.getElementById("switchNameText").textContent = n; document.title = "Debug Log — " + n; }
+    }).catch(function () {});
+
+    window.addEventListener("load", function () {
+      loadLogs();
+      // Auto-refresh only on page 1 (newest); older pages would shift while reading.
+      setInterval(function () { if (page === 0) loadLogs(); }, 5000);
+    });
+  </script>
+</body>
+
+</html>

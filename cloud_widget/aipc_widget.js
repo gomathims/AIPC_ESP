@@ -18,8 +18,8 @@ var LCLS = ['r', 'y', 'b', 'inv'];
 // evFlag bit -> text (same table as the firmware / web log page)
 var EV_TXT = {
     0: 'R switched', 1: 'Y switched', 2: 'B switched',
-    3: 'Y - R switched', 4: 'B - R switched', 5: 'R - Y switched',
-    6: 'B - Y switched', 7: 'R - B switched', 8: 'Y - B switched',
+    3: 'Y -> R switched', 4: 'B -> R switched', 5: 'R -> Y switched',
+    6: 'B -> Y switched', 7: 'R -> B switched', 8: 'Y -> B switched',
     9: 'UPS switched', 10: 'UPS charge-In switched',
     11: 'R phase overload: R main load switched OFF',
     12: 'R phase overload: load reduced, Y switchover tripped',
@@ -182,8 +182,10 @@ self.onInit = function () {
         this.classList.add('on');
         W.$c.find('.aipc-panel').hide();
         W.$c.find('.aipc-panel[data-panel="' + tab + '"]').show();
+        if (tab === 'ota') loadOta();
     });
-    W.$c.find('.aipc-refresh').on('click', function () { loadEvents(); loadLogs(); });
+    W.$c.find('.aipc-refresh').on('click', function () { loadEvents(); loadLogs(); loadOta(); });
+    W.$c.find('.aipc-ota-btn').on('click', function () { startOta(this.getAttribute('data-ota')); });
 
     W.timer = setInterval(tick, 1000);
     W.pollTimer = setInterval(pollLatest, POLL_MS);
@@ -193,6 +195,7 @@ self.onInit = function () {
     pollLatest();
     loadEvents();
     loadLogs();
+    loadOta();
 };
 
 self.onResize = function () {
@@ -204,6 +207,7 @@ self.onResize = function () {
 self.onDestroy = function () {
     if (W.timer) clearInterval(W.timer);
     if (W.pollTimer) clearInterval(W.pollTimer);
+    clearTimeout(W.otaTimer);
 };
 
 // Clock + header system alarm (two alarms are shown in turn, like the display).
@@ -213,6 +217,9 @@ function tick() {
     // Going online <-> offline needs a repaint even when no data arrives.
     var on = isLive();
     if (on !== W.shownOnline) self.onDataUpdated();
+    // Update buttons depend on LIVE: re-check them as soon as it changes (the update
+    // status often loads before the first live reading, which left them greyed out).
+    if (on !== W.otaShownOnline) { W.otaShownOnline = on; if (W.ota) renderOta(); }
 
     var f = on ? W.flag : null, msgs = [];   // offline: no alarms shown
     if (f !== null) {
@@ -486,7 +493,10 @@ function selectDevice(id) {
     W.lastRx = 0;
     W.lastEvTs = null;
     W.lastLogTs = null;
-    W.pollBusy = W.evBusy = W.logBusy = false;
+    W.pollBusy = W.evBusy = W.logBusy = W.otaLoading = false;
+    W.ota = {};
+    otaMsg('esp', ''); otaMsg('stm', '');
+    loadOta();
     W.$c.find('[data-panel="ev"]').html('<div class="aipc-empty">Loading events…</div>');
     W.$c.find('[data-panel="log"]').html('<div class="aipc-empty">Loading log…</div>');
     self.onDataUpdated();
@@ -593,6 +603,142 @@ function loadLogs() {
             html += '<tr><td class="t">' + fmtParts(new Date(pt.ts), false) + '</td><td>' + esc(pt.value) + '</td></tr>';
         });
         $p.html(html + '</table>');
+    });
+}
+
+// ---- Software update (OTA) ----
+// Two separate updates, each with its own button and its own device command (RPC):
+//   WiFi module (ESP): ThingsBoard FIRMWARE package titled AIPC_ESP -> RPC "startOTA"
+//   Main module (STM): ThingsBoard SOFTWARE package titled AIPC_STM -> RPC "startStmOTA"
+// The device reports both in client attributes (fw_* = ESP, sw_* = STM).
+var OTA_KEYS = 'current_fw_version,fw_update_available,target_fw_version,fw_state,fw_progress,fw_error,' +
+    'current_sw_version,sw_update_available,target_sw_version,sw_state,sw_progress,sw_error,' +
+    'fw_title,fw_version,sw_title,sw_version';
+var OTA = {
+    esp: { p: 'fw', rpc: 'startOTA', name: 'WiFi module', title: 'AIPC_ESP', type: 'Firmware',
+           busy: ['DOWNLOADING', 'UPDATING'] },
+    stm: { p: 'sw', rpc: 'startStmOTA', name: 'main module', title: 'AIPC_STM', type: 'Software',
+           busy: ['DOWNLOADING', 'FLASHING', 'APPLYING'] }
+};
+var OTA_POLL_MS = 4000;
+
+function otaVal(k) { var a = W.ota && W.ota[k]; return a === undefined || a === null ? '' : a; }
+function otaBusy(which) { return OTA[which].busy.indexOf(String(otaVal(OTA[which].p + '_state'))) >= 0; }
+
+function loadOta() {
+    var dev = deviceRef();
+    if (!dev || W.otaLoading) return;
+    W.otaLoading = true;
+    var reqId = dev.id;
+    var url = '/api/plugins/telemetry/' + dev.type + '/' + dev.id + '/values/attributes?keys=' + OTA_KEYS;
+    self.ctx.http.get(url).subscribe(function (res) {
+        W.otaLoading = false;
+        if (!deviceRef() || deviceRef().id !== reqId) return;
+        var m = {};
+        (res || []).forEach(function (a) { m[a.key] = a.value; });
+        W.ota = m;
+        renderOta();
+    }, function () { W.otaLoading = false; });
+}
+
+function otaStatusText(which) {
+    var p = OTA[which].p, st = String(otaVal(p + '_state') || 'IDLE'), pr = Number(otaVal(p + '_progress')) || 0;
+    switch (st) {
+        case 'DOWNLOADING': return ['Downloading ' + pr + '%', 'new'];
+        case 'UPDATING':    return ['Installing ' + pr + '%', 'new'];
+        case 'FLASHING':    return ['Sending to main module…', 'new'];
+        case 'APPLYING':    return ['Main module installing & restarting…', 'new'];
+        case 'UPDATED':     return ['Updated', 'ok'];
+        case 'FAILED':      return ['Failed: ' + (otaVal(p + '_error') || 'unknown error'), 'bad'];
+    }
+    return ['Ready', ''];
+}
+
+function renderOta() {
+    if (!W.$c) return;
+    var online = isLive(), anyBusy = otaBusy('esp') || otaBusy('stm');
+    ['esp', 'stm'].forEach(function (which) {
+        var o = OTA[which], p = o.p, $card = W.$c.find('.aipc-ota-card[data-ota="' + which + '"]');
+        var cur = otaVal('current_' + p + '_version');
+        var avail = otaVal(p + '_update_available') === true || otaVal(p + '_update_available') === 'true';
+        var target = otaVal('target_' + p + '_version');
+        var assignedTitle = otaVal(p + '_title'), assignedVer = otaVal(p + '_version');
+
+        // The device publishes fw_state / sw_state with its update status; without them it is
+        // still running firmware from before the cloud-update feature (or never connected).
+        var reported = otaVal(p + '_state') !== '';
+        var titleOk = !assignedTitle || String(assignedTitle).toLowerCase() === o.title.toLowerCase();
+
+        $card.find('[data-o="cur"]').text(cur ? 'v' + cur : (which === 'stm' ? 'not from cloud yet' : '--'));
+
+        var newTxt, newCls = '';
+        if (avail && target) { newTxt = 'v' + target + ' available'; newCls = 'new'; }
+        else if (!assignedVer) newTxt = 'No update assigned';
+        else if (!titleOk) { newTxt = 'v' + assignedVer + ' - wrong title'; newCls = 'bad'; }
+        else if (cur && String(assignedVer) === String(cur)) { newTxt = 'Up to date (v' + cur + ')'; newCls = 'ok'; }
+        else { newTxt = 'v' + assignedVer + ' assigned'; }
+        $card.find('[data-o="new"]').text(newTxt).attr('class', newCls);
+
+        var st = otaStatusText(which);
+        $card.find('[data-o="st"]').text(st[0]).attr('class', st[1]);
+
+        var busy = otaBusy(which), pr = Number(otaVal(p + '_progress')) || 0;
+        $card.find('.aipc-ota-bar').toggleClass('on', busy).find('i').css('width', (busy ? pr : 0) + '%');
+
+        // Why the button can't be used, shown under it (empty when it can).
+        var why = '';
+        if (busy) why = '';
+        else if (!online) why = 'Device is offline - it must be LIVE to update.';
+        else if (anyBusy) why = 'Another update is running - wait for it to finish.';
+        else if (!reported) why = 'The device has not reported its update status. Flash it once with the new ' +
+            'firmware (cable / local page), then check it is connected to the cloud.';
+        else if (!assignedVer) why = 'No package assigned. In ThingsBoard: OTA updates -> add a ' + o.type +
+            ' package titled ' + o.title + ', then assign it to this device or its profile.';
+        else if (!titleOk) why = 'The assigned package is titled "' + assignedTitle + '". It must be ' + o.type +
+            ' type with the title ' + o.title + '.';
+        else if (!avail && which === 'esp') why = 'Assigned v' + assignedVer + ' is not newer than the running v' +
+            (cur || '?') + '. Give the package a higher version.';
+        else if (!avail) why = 'v' + assignedVer + ' is already installed on the main module.';
+        $card.find('.aipc-ota-why').text(why);
+        // Must be a real boolean: .prop('disabled', undefined) READS the property instead of
+        // setting it, which left the button disabled for good.
+        $card.find('.aipc-ota-btn').prop('disabled', !!(!online || anyBusy || !avail || W.otaSending));
+    });
+
+    // Keep polling while an update runs (fast) or while the tab is open (slower).
+    var visible = W.$c.find('.aipc-panel[data-panel="ota"]').is(':visible');
+    clearTimeout(W.otaTimer);
+    if (anyBusy || visible) W.otaTimer = setTimeout(loadOta, anyBusy ? OTA_POLL_MS : 15000);
+}
+
+function otaMsg(which, text, cls) {
+    W.$c.find('.aipc-ota-card[data-ota="' + which + '"] .aipc-ota-msg').text(text || '').attr('class', 'aipc-ota-msg ' + (cls || ''));
+}
+
+function startOta(which) {
+    var o = OTA[which], dev = deviceRef();
+    if (!dev) return;
+    var target = otaVal('target_' + o.p + '_version');
+    var warn = which === 'esp'
+        ? 'The WiFi module will download v' + target + ', install it and restart (about 1 minute, the device is offline meanwhile).'
+        : 'The main module will be updated to v' + target + ' and restart. Outputs may switch briefly. Do not power off during the update (1-2 minutes).';
+    if (!window.confirm('Update the ' + o.name + '?\n\n' + warn)) return;
+
+    W.otaSending = true;
+    renderOta();
+    otaMsg(which, 'Sending command to the device…', '');
+    self.ctx.http.post('/api/rpc/twoway/' + dev.id, { method: o.rpc, params: {}, timeout: 15000 }).subscribe(function (res) {
+        W.otaSending = false;
+        var ok = res && (res.success === true || res.success === 'true');
+        otaMsg(which, (res && res.message) || (ok ? 'Update started' : 'Device refused the update'), ok ? 'ok' : 'bad');
+        loadOta();
+    }, function (err) {
+        W.otaSending = false;
+        var s = err && err.status;
+        otaMsg(which, s === 408 || s === 504 ? 'Device did not answer (offline?)' :
+                      s === 403 ? 'You are not allowed to update this device' :
+                      'Could not send the command (' + (s || 'error') + ')', 'bad');
+        renderOta();
     });
 }
 

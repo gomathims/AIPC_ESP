@@ -19,6 +19,10 @@
 void initWiFiPortal();       // bring up WiFi + HTTP server. Call once from setup().
 void serviceWiFiPortal();    // handleClient + WiFi lifecycle. Call every loop().
 bool portalWiFiConnected();  // true when connected in station mode.
+void portalPauseForOta();    // cloud OTA: stop the web server (frees its connections)
+void portalResumeAfterOta(); // ...and start it again if the update did not reboot
+bool portalNtpSynced();          // true once the ESP clock has internet (NTP) time.
+unsigned long portalRtcSetAt();  // millis() when the time was last sent to the main module RTC.
 // true if `sid` is a live login session (refreshes its expiry). Used by the WebSocket layer.
 bool portalSessionValid(uint32_t sid);
 

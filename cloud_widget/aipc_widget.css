@@ -28,6 +28,10 @@
   gap: 8px;
 }
 .aipc * { box-sizing: border-box; }
+/* Never squash a section when the widget is short (phone): keep each at its full
+   height and let the widget scroll. Without this the INV strip (overflow:hidden)
+   was shrunk to a thin line. */
+.aipc > * { flex-shrink: 0; }
 
 /* ---- Header ---- */
 .aipc-hdr {
@@ -160,6 +164,32 @@
 .aipc-tbl .off { color: var(--dim); font-weight: 600; }
 .aipc-tbl .alm { color: var(--alert); }
 .aipc-tbl .ok { color: var(--bt); }
+
+/* ---- Software update (WiFi module / main module) ---- */
+.aipc-ota { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 8px 0; }
+.aipc-ota-card { border: 1px solid var(--grid); border-radius: 8px; padding: 10px; background: var(--panel); }
+.aipc-ota-h { font-weight: 700; font-size: 15px; margin-bottom: 6px; }
+.aipc-ota-h span { color: var(--dim); font-weight: 400; font-size: 12px; }
+.aipc-ota-row { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; padding: 2px 0; }
+.aipc-ota-row span { color: var(--dim); }
+.aipc-ota-row b { text-align: right; }
+.aipc-ota-row b.ok { color: var(--invt); }
+.aipc-ota-row b.new { color: var(--bt); }
+.aipc-ota-row b.bad { color: var(--alert); }
+.aipc-ota-bar { height: 6px; background: var(--grid); border-radius: 3px; margin: 8px 0; overflow: hidden; visibility: hidden; }
+.aipc-ota-bar.on { visibility: visible; }
+.aipc-ota-bar i { display: block; height: 100%; width: 0; background: var(--bt); transition: width .4s; }
+.aipc-ota-btn {
+  width: 100%; padding: 8px; border: 0; border-radius: 6px; background: var(--hdr); color: #fff;
+  font-size: 14px; font-weight: 600; cursor: pointer;
+}
+.aipc-ota-btn:disabled { background: #b0bcc2; cursor: default; }
+.aipc-ota-why { font-size: 12px; margin-top: 6px; color: #8a5a00; }
+.aipc-ota-why:empty { display: none; }
+.aipc-ota-msg { min-height: 16px; font-size: 12px; margin-top: 6px; color: var(--dim); }
+.aipc-ota-msg.bad { color: var(--alert); }
+.aipc-ota-msg.ok { color: var(--invt); }
+.aipc.narrow .aipc-ota { grid-template-columns: 1fr; }
 
 /* ---- Narrow widget (phone / small cell) ----
    R | Y | B stay side by side, INV full width below; text shrinks to fit. */

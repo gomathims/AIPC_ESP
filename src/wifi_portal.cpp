@@ -9,6 +9,7 @@
 #include <sys/time.h>
 #include <limits.h>
 #include <esp8266_peri.h>   // RANDOM_REG32 (hardware RNG)
+#include <coredecls.h>      // settimeofday_cb
 
 #include "preference_management.h"
 #include <LittleFS.h>
@@ -17,6 +18,7 @@
 #include "stm_ota.h"
 #include "cloud_mqtt.h"
 #include "event_log.h"
+#include "debug_log.h"
 #include "protection.h"
 #include "time_util.h"
 #include "cumulative_energy.h"
@@ -52,6 +54,35 @@ static unsigned long staConnectStart = 0;
 static unsigned long lastStaPoll = 0;
 static unsigned long lastServiceTick = 0;
 static unsigned long lastNtpSync = 0;
+
+// Main module RTC sync. The time is sent to the STM (main.cpp timeSyncUartSend via
+// `timesynced`) ONLY at: user login, the first NTP answer after WiFi connects, and
+// hourly after that while connected. SNTP's own background re-syncs don't send it.
+static volatile bool ntpSynced = false;         // ESP clock has internet (NTP) time
+static volatile bool rtcSendOnNtp = false;      // armed on WiFi connect
+static volatile unsigned long rtcSetAt = 0;     // millis() of the last send to the STM
+static volatile bool ntpLogPending = false;     // debug-log the first NTP answer (from loop, not the callback)
+
+// reason: DebugRtcReason (login / internet connect / hourly), shown in the debug log
+// when main.cpp actually sends the time.
+static void requestRtcSync(uint8_t reason) {
+    timeSyncReason = reason;
+    timesynced = true;
+    rtcSetAt = millis();
+}
+
+static void onTimeSet(bool fromSntp) {
+    if (!fromSntp) return;           // browser-set time is not internet time
+    ntpSynced = true;
+    if (rtcSendOnNtp) {              // internet just connected: send once
+        rtcSendOnNtp = false;
+        ntpLogPending = true;
+        requestRtcSync(DBG_RTC_INTERNET);
+    }
+}
+
+bool portalNtpSynced()            { return ntpSynced; }
+unsigned long portalRtcSetAt()    { return rtcSetAt; }
 
 // OTA (web upload): reboot is deferred out of the request handler.
 static volatile bool otaRebootPending = false;
@@ -160,13 +191,13 @@ static void setRtcFromEpoch(uint32_t localEpoch) {
     struct timeval tv;
     tv.tv_sec = (time_t)localEpoch - GMT_OFFSET_SEC;
     tv.tv_usec = 0;
-    settimeofday(&tv, nullptr);
-    timesynced = true;
+    settimeofday(&tv, nullptr);   // sent to the STM by onLogin's requestRtcSync()
 }
 
 static void startNtpSync() {
     configTime(GMT_OFFSET_SEC, DST_OFFSET_SEC, "pool.ntp.org", "time.nist.gov", "time.google.com");
-    timesynced=true;
+    // The main module RTC is not sent the time here, at the request: see onTimeSet()
+    // (first answer after connect) and the hourly send in serviceWiFiPortal().
 }
 
 static String getDeviceTimeString() {
@@ -210,7 +241,7 @@ static void handleStaticRequest() {
     if (path.startsWith("/")) path = path.substring(1);
 
     // Dashboard + log require login; everything else is public so login can render.
-    if ((path == "index.html" || path == "log.html") && !isAuthed()) {
+    if ((path == "index.html" || path == "log.html" || path == "debug.html") && !isAuthed()) {
         path = "login.html";
     }
 
@@ -313,6 +344,7 @@ static void onSetWiFi() {
         return;
     }
     saveWifiCreds(ssid, pass);
+    debugLog(DBG_SETTING, DBG_SET_WIFI);
     server.send(200, "text/plain", "WiFi saved. Connecting...");
 }
 
@@ -324,6 +356,7 @@ static void onSetDeviceName() {
         server.send(400, "text/plain", "Name must be 4-20 characters");
         return;
     }
+    debugLog(DBG_SETTING, DBG_SET_NAME);
     server.send(200, "text/plain", "Name saved. Restart to apply AP/mDNS name.");
 }
 
@@ -335,6 +368,7 @@ static void onSetAPPassword() {
         server.send(400, "text/plain", "AP password must be >=8 characters (or blank to disable)");
         return;
     }
+    debugLog(DBG_SETTING, DBG_SET_AP_PASS);
     server.send(200, "text/plain", "AP password saved. Restart to apply.");
 }
 
@@ -343,6 +377,7 @@ static void onSetPin() {
     JsonDocument doc; if (!readJsonBody(doc)) return;
     if (!verifyDevicePin(doc["authPin"] | "")) { server.send(403, "text/plain", "Current PIN is incorrect"); return; }
     if (!saveDevicePin(doc["pin"] | "")) { server.send(400, "text/plain", "New PIN must be 4 digits"); return; }
+    debugLog(DBG_SETTING, DBG_SET_PIN);
     server.send(200, "text/plain", "PIN updated.");
 }
 
@@ -368,6 +403,7 @@ static void onPauseCloud() {
     JsonDocument doc; if (!readJsonBody(doc)) return;
     if (!verifyDevicePin(doc["authPin"] | "")) { server.send(403, "text/plain", "Incorrect PIN"); return; }
     cloudDisconnect();
+    debugLog(DBG_CLOUD_REMOVED);
     server.send(200, "text/plain", "Successfully disconnected from the cloud");
 }
 
@@ -376,6 +412,7 @@ static void onDisableWiFi() {
     JsonDocument doc; if (!readJsonBody(doc)) return;
     if (!verifyDevicePin(doc["authPin"] | "")) { server.send(403, "text/plain", "Incorrect PIN"); return; }
     clearWifiCreds();
+    debugLog(DBG_SETTING, DBG_SET_WIFI_OFF);
     server.send(200, "text/plain", "WiFi disconnected. Switched to Access Point mode.");
 }
 
@@ -384,6 +421,7 @@ static void onLogout() {
     JsonDocument doc; if (!readJsonBody(doc)) return;
     if (!verifyDevicePin(doc["authPin"] | "")) { server.send(403, "text/plain", "Incorrect PIN"); return; }
     invalidateToken(cookieToken());
+    debugLog(DBG_LOGOUT);
     server.sendHeader("Set-Cookie", String(SESSION_COOKIE) + "=; Path=/; Max-Age=0");
     server.send(200, "text/plain", "OK");
 }
@@ -393,6 +431,7 @@ static void onClearLogs() {
     JsonDocument doc; if (!readJsonBody(doc)) return;
     if (!verifyDevicePin(doc["authPin"] | "")) { server.send(403, "text/plain", "Incorrect PIN"); return; }
     clearEventLog();
+    debugLog(DBG_LOG_CLEARED, 0);
     server.send(200, "text/plain", "Logs cleared.");
 }
 
@@ -401,6 +440,7 @@ static void onResetEnergy() {
     JsonDocument doc; if (!readJsonBody(doc)) return;
     if (!verifyDevicePin(doc["authPin"] | "")) { server.send(403, "text/plain", "Incorrect PIN"); return; }
     resetCumulativeEnergy();
+    debugLog(DBG_ENERGY_RESET);
     wsPushReadingsNow();   // show the zeroed totals on the dashboard straight away
     server.send(200, "text/plain", "Cumulative energy reset to 0.");
 }
@@ -416,6 +456,7 @@ static void onAckAlert() {
     }
     if (!(stmAlarm & (3u << 11))) { server.send(409, "text/plain", "The alert is already cleared."); return; }
     userFlags |= USER_FLAG_ACK;
+    debugLog(DBG_ACK_ALERT);
     userFlagsSend = true;      // sent from loop()
     server.send(200, "text/plain", "Acknowledgement sent.");
 }
@@ -432,6 +473,7 @@ static void onResetOverload() {
     }
     if (!(stmAlarm & 0x7FFu)) { server.send(409, "text/plain", "No overload trip to reset."); return; }  // bits 0..10
     userFlags |= USER_FLAG_OVL_RESET;
+    debugLog(DBG_OVL_RESET);
     userFlagsSend = true;      // sent from loop()
     server.send(200, "text/plain", "Reset sent.");
 }
@@ -442,6 +484,7 @@ static void onRestart() {
     JsonDocument doc; if (!readJsonBody(doc)) return;
     if (!verifyDevicePin(doc["authPin"] | "")) { server.send(403, "text/plain", "Incorrect PIN"); return; }
     server.sendHeader("Connection", "close");
+    debugLog(DBG_RESTART_REQ);
     server.send(200, "text/plain", "Restarting…");
     otaRebootPending = true;
     otaRebootAt = millis();
@@ -455,11 +498,11 @@ static void onSetProtection() {
         server.send(400, "text/plain", "Invalid limits: High Voltage must be greater than Low Voltage, and Overload current > 0.");
         return;
     }
+    debugLog(DBG_SETTING, DBG_SET_PROTECTION);
     server.send(200, "text/plain", "Protection settings saved.");
 }
 
 static void onLogin() {
-    timesynced = true;
     JsonDocument doc;
     String body = server.arg("plain");
     if (deserializeJson(doc, body)) {
@@ -467,6 +510,7 @@ static void onLogin() {
         return;
     }
     if (!verifyDevicePin(doc["devicePin"] | "")) {
+        debugLog(DBG_LOGIN_FAIL);
         server.send(200, "application/json", "{\"success\":false,\"message\":\"Incorrect PIN\"}");
         return;
     }
@@ -475,6 +519,8 @@ static void onLogin() {
     if (!localTimeNow(&chk)) {
         setRtcFromEpoch((uint32_t)(doc["localEpoch"] | 0));
     }
+    debugLog(DBG_LOGIN_OK);
+    requestRtcSync(DBG_RTC_LOGIN);   // RTC sync trigger 1: user login (after a correct PIN)
     uint32_t tok = createSession();
     String cookie = String(SESSION_COOKIE) + "=" + String(tok) + "; Path=/; Max-Age=1800; SameSite=Lax";
     server.sendHeader("Set-Cookie", cookie);
@@ -516,6 +562,7 @@ static void handleOtaUpload() {
         bool pinOk = server.hasArg("authPin") && verifyDevicePin(server.arg("authPin").c_str());
         otaAuthOk = isAuthed() && pinOk;
         if (!otaAuthOk) { Serial.println("[OTA] unauthorized upload rejected"); return; }
+        debugLog(DBG_OTA, DBG_OTA_WEB_START, (int32_t)up.totalSize);
         uint32_t maxSketch = (ESP.getFreeSketchSpace() - 0x1000) & 0xFFFFF000;
         if (!Update.begin(maxSketch)) Update.printError(Serial);
     } else if (up.status == UPLOAD_FILE_WRITE) {
@@ -547,6 +594,7 @@ static void handleSTM32Upload() {
         bool pinOk = server.hasArg("authPin") && verifyDevicePin(server.arg("authPin").c_str());
         stmUploadAuthOk = isAuthed() && pinOk;
         if (!stmUploadAuthOk) return;
+        debugLog(DBG_OTA, DBG_OTA_STM_WEB_START, 0);
         if (stmFwFile) stmFwFile.close();   // a previous upload that never reached _END
         LittleFS.remove(STM_FW_PATH);
         stmFwFile = LittleFS.open(STM_FW_PATH, "w");
@@ -561,12 +609,14 @@ static void handleSTM32Upload() {
 
 static void onSTM32UploadFinished() {
     if (!stmUploadAuthOk) {
+        debugLog(DBG_OTA, DBG_OTA_WEB_PIN, 2);
         server.send(403, "text/plain", "Incorrect PIN or unauthorized");
         return;
     }
     // Blocking: handshake, switch to 8E1, erase, stream, GO, restore 8N1.
     StmOtaResult r = stmOtaFlashFromFile(STM_FW_PATH);
     LittleFS.remove(STM_FW_PATH);   // don't leave a stale image in the filesystem
+    debugLog(DBG_OTA, DBG_OTA_STM, (int32_t)r);
 
     server.sendHeader("Connection", "close");
     server.send(r == STM_OTA_OK ? 200 : 500, "text/plain", stmOtaResultName(r));
@@ -575,10 +625,12 @@ static void onSTM32UploadFinished() {
 static void onOtaFinished() {
     bool ok = otaAuthOk && !Update.hasError();
     if (!otaAuthOk) {
+        debugLog(DBG_OTA, DBG_OTA_WEB_PIN, 1);
         server.send(403, "text/plain", "Incorrect PIN or unauthorized");
         return;
     }
     server.sendHeader("Connection", "close");
+    debugLog(DBG_OTA, DBG_OTA_WEB, ok ? 1 : 0);
     server.send(ok ? 200 : 500, "text/plain", ok ? "Update OK" : "Update failed");
     if (ok) { otaRebootPending = true; otaRebootAt = millis(); }
 }
@@ -597,6 +649,12 @@ static void registerRoutes() {
             return;
         }
         server.send(200, "application/json", getLogsJson());
+    });
+    server.on("/api/getDebugLogs", HTTP_GET, []() {
+        if (!requireAuth()) return;
+        uint32_t page = server.hasArg("page") ? (uint32_t)server.arg("page").toInt() : 0;
+        uint32_t size = server.hasArg("size") ? (uint32_t)server.arg("size").toInt() : 50;
+        server.send(200, "application/json", getDebugLogsPageJson(page, size));
     });
     server.on("/api/getProtection", HTTP_GET, []() {
         if (!requireAuth()) return;
@@ -632,6 +690,7 @@ static void registerRoutes() {
             return;
         }
         StmOtaResult r = stmOtaApply();
+        debugLog(DBG_OTA, DBG_OTA_STM_APPLY, (int32_t)r);
         server.sendHeader("Connection", "close");
         server.send(r == STM_OTA_OK ? 200 : 500, "text/plain", stmOtaResultName(r));
     });
@@ -684,8 +743,12 @@ static void startAPMode() {
     startMDNS();
 }
 
+// Debug log: one "connecting" and one "failed" row per outage, not one per 30 s retry.
+static bool staTryLogged = false, staFailLogged = false;
+
 static void beginSTA() {
     if (!isWiFiSet) return;
+    if (!staTryLogged) { staTryLogged = true; debugLog(DBG_WIFI_CONNECTING); }
     cloudLogf("[WiFi] connecting to '%s'...", ssidBuffer);
     WiFi.mode(WIFI_AP_STA);
     bringUpAP();
@@ -700,7 +763,11 @@ static void onStaConnected() {
     // Keep the SoftAP up IN PARALLEL with the station link.
     WiFi.mode(WIFI_AP_STA);
     cloudLogf("[WiFi] connected: ip=%s rssi=%d (AP kept on)", WiFi.localIP().toString().c_str(), WiFi.RSSI());
+    debugLog(DBG_WIFI_CONNECTED, 0, WiFi.RSSI());
+    staTryLogged = false;
+    staFailLogged = false;
     startMDNS();
+    rtcSendOnNtp = true;   // RTC sync trigger 2: first NTP answer after connecting
     startNtpSync();
     timeSynced = true;
     lastNtpSync = millis();
@@ -708,13 +775,25 @@ static void onStaConnected() {
 
 void initWiFiPortal() {
     WiFi.persistent(false);
+    settimeofday_cb(onTimeSet);   // tells when internet (NTP) time has really arrived
 
     server.collectHeaders("Cookie");   // capture the Cookie header for session auth
     registerRoutes();
 
     startAPMode();
+    debugLog(DBG_AP_STARTED, isAPPassSet ? 1 : 0);
     if (isWiFiSet) beginSTA();
 
+    server.begin();
+}
+
+// The SoftAP stays up: switching the WiFi mode could drop the station link the
+// download is using.
+void portalPauseForOta() {
+    server.stop();   // closes the listening socket and any open page request
+}
+
+void portalResumeAfterOta() {
     server.begin();
 }
 
@@ -734,8 +813,15 @@ void serviceWiFiPortal() {
         ESP.restart();
     }
 
+    if (ntpLogPending) {             // set in the SNTP callback; flash is written here
+        ntpLogPending = false;
+        debugLog(DBG_NTP_OK);
+    }
+
     if (isWifiChanged) {
         isWifiChanged = false;
+        staTryLogged = false;        // new network: log its first attempt again
+        staFailLogged = false;
         if (isWiFiSet) beginSTA();
         else startAPMode();
         return;
@@ -748,6 +834,7 @@ void serviceWiFiPortal() {
                 onStaConnected();
             } else if (now - staConnectStart > STA_CONNECT_TIMEOUT_MS) {
                 cloudLog("[WiFi] STA connect timed out -> AP fallback");
+                if (!staFailLogged) { staFailLogged = true; debugLog(DBG_WIFI_FAILED, (uint8_t)WiFi.status()); }
                 startAPMode();
             }
         }
@@ -760,11 +847,13 @@ void serviceWiFiPortal() {
     if (wiFiMode == 'W') {
         if (WiFi.status() != WL_CONNECTED) {
             cloudLog("[WiFi] link lost -> reconnecting");
+            debugLog(DBG_WIFI_LOST);
             beginSTA();
         } else if (now - lastNtpSync >= NTP_RESYNC_INTERVAL_MS) {
             startNtpSync();
             lastNtpSync = now;
-            timesynced = true;
+            // RTC sync trigger 3: hourly while connected (the ESP clock is internet time).
+            if (ntpSynced) requestRtcSync(DBG_RTC_HOURLY);
         }
     } else if (wiFiMode == 'A') {
         static unsigned long lastApRetry = 0;

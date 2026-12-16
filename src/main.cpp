@@ -8,6 +8,7 @@
 #include "cloud_mqtt.h"
 #include "ota_update.h"
 #include "event_log.h"
+#include "debug_log.h"
 #include "protection.h"
 #include "time_util.h"
 #include "ws_events.h"
@@ -148,6 +149,10 @@ static void userFlagsUartSend(){
 static void timeSyncUartSend(){
 
     time_t now = time(nullptr);
+    if (now <= YEAR2020) {                                              // WiFi module clock not set yet
+        debugLog(DBG_RTC_NOT_SENT, timeSyncReason);
+        return;
+    }
     //  Serial.printf("The unix format time is %llu \r\n",now);                //testing purpose
     if (now > YEAR2020)                                                 // if the year is 2020 only
     { 
@@ -172,6 +177,7 @@ static void timeSyncUartSend(){
         Serial.flush();
         Serial.write(timedetail,sizeof(timedetail));
         Serial.flush();
+        debugLog(DBG_RTC_SENT, timeSyncReason);   // reason: login / internet connect / hourly
 
         /*testing purpose*/
         // for(int i=0; i<10; i++){
@@ -226,12 +232,12 @@ static const uint8_t STM_BIT_TO_EV[] = {
 static const char EVT_0[]  PROGMEM = "R switched";
 static const char EVT_1[]  PROGMEM = "Y switched";
 static const char EVT_2[]  PROGMEM = "B switched";
-static const char EVT_3[]  PROGMEM = "Y - R switched";
-static const char EVT_4[]  PROGMEM = "B - R switched";
-static const char EVT_5[]  PROGMEM = "R - Y switched";
-static const char EVT_6[]  PROGMEM = "B - Y switched";
-static const char EVT_7[]  PROGMEM = "R - B switched";
-static const char EVT_8[]  PROGMEM = "Y - B switched";
+static const char EVT_3[]  PROGMEM = "Y -> R switched";
+static const char EVT_4[]  PROGMEM = "B -> R switched";
+static const char EVT_5[]  PROGMEM = "R -> Y switched";
+static const char EVT_6[]  PROGMEM = "B -> Y switched";
+static const char EVT_7[]  PROGMEM = "R -> B switched";
+static const char EVT_8[]  PROGMEM = "Y -> B switched";
 static const char EVT_9[]  PROGMEM = "UPS switched";
 static const char EVT_10[] PROGMEM = "UPS charge-In switched";
 static const char EVT_11[] PROGMEM = "R phase overload: R main load switched OFF";
@@ -289,6 +295,7 @@ static void processStmEvent(const event &e) {
     if (flag & (1UL << STM_EV_RESTART_BIT)) {
         logEventAt(EV_STM_RESTART, 0, ts);
         evAppend(msg, sizeof(msg), PSTR("Main module restarted"), nullptr);
+        protectionDetailsSaved=true;
     }
 
     // Every STM event frame goes to the cloud: flags + time (decoded by the dashboard
@@ -412,6 +419,7 @@ void setup() {
     initCumulativeEnergy();
     initDisplay();          // 2.4" ILI9341 TFT: colour self-test, then the monitoring screen
     initEventLog();
+    initDebugLog();         // after initEventLog (LittleFS mounted)
     initWiFiPortal();
     initWsEvents();
     initCloud();
@@ -452,9 +460,16 @@ void loop() {
     // Cloud (MQTT) housekeeping; active only when WiFi is connected + cloud enabled.
     serviceCloud();
     // Cloud OTA: download+flash+reboot when a newer firmware was auto-assigned.
-    if (otaState == OTA_DOWNLOADING) performOTAUpdate();
+    if (otaState == OTA_DOWNLOADING) {
+        debugLog(DBG_OTA, DBG_OTA_CLOUD_START, 1);
+        if (!performOTAUpdate()) debugLog(DBG_OTA, DBG_OTA_CLOUD, 0);   // success reboots
+    }
+    // Cloud OTA for the main module (STM): download, send over the UART, install.
+    if (stmCloudState == STMC_DOWNLOADING) performStmOTAUpdate();
     // Record the boot/restart event to flash once the clock is available.
     serviceEventLog();
+    // Debug log: boot row, RTC battery low / OK, AP clients joining / leaving.
+    serviceDebugLog();
     // Refresh the TFT phase-monitoring screen (only changed values are repainted).
     serviceDisplay();
 }

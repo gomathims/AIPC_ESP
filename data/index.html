@@ -68,24 +68,35 @@
             <!-- each output R/Y/B (from relayStatus). Readings sit inside each supply box. -->
             <!-- Value elements keep the ids v1..v4, i1..i4, p1..p4, e1..e4, c1..c4. -->
             <style>
-              .flow-svg { display:block; width:100%; max-width:640px; margin:4px auto 0; font-family:inherit; }
+              /* width:100% is needed: in the Home flex layout the wrapper otherwise shrinks
+                 to its content and the SVG drops to the browser's default 300 px size. */
+              .flow-wrap { position:relative; width:100%; max-width:640px; margin:4px auto 0; }
+              .flow-svg { display:block; width:100%; font-family:inherit; }
+              /* Balls overlay: 400 x 316 drawing units, scaled to the SVG width by app.js */
+              .flow-balls { position:absolute; left:0; top:0; width:400px; height:316px; transform-origin:0 0; pointer-events:none; }
+              .flow-balls .fb { position:absolute; left:-3.4px; top:-3.4px; width:6.8px; height:6.8px; border-radius:50%;
+                                border:1.2px solid #fff; box-sizing:border-box; will-change:transform; }
               .flow-svg text { text-anchor:middle; }
-              .flow-svg .fl { fill:none; stroke-width:5; stroke-linejoin:miter; }
-              .flow-svg .fl-in { fill:none; stroke:#fff; stroke-width:1.6; stroke-linejoin:miter; }
+              /* Flow line = soft glow + solid core + arrow head, with balls flowing to the output */
+              .flow-svg .fl-glow { fill:none; stroke-width:9; stroke-opacity:.25; stroke-linecap:round; }
+              .flow-svg .fl { fill:none; stroke-width:2.6; stroke-linecap:round; }
+              @media (prefers-reduced-motion: reduce) { .flow-balls { display:none; } }
               .flow-svg .off { display:none; }
               .flow-svg .fl-name { font-size:11px; font-weight:700; }
+              .flow-svg .fl-hd { font-size:14px; font-weight:700; letter-spacing:.3px; }
+              .flow-svg .fl-out { font-size:12px; }
               .flow-svg .fl-hdr { font-size:10px; font-weight:700; }
               .flow-svg .fl-val { font-size:15px; font-weight:700; fill:#222; }
-              .flow-svg .fl-lbl { font-size:9px; fill:#777; }
-              .flow-svg .fl-rv { font-size:14px; font-weight:700; fill:#222; }
-              .flow-svg .fl-unit { font-size:9px; fill:#999; }
+              .flow-svg .fl-lbl { font-size:9.5px; fill:#4f5b62; letter-spacing:.2px; }
+              .flow-svg .fl-rv { font-size:16px; font-weight:700; fill:#141a1d; }
+              .flow-svg .fl-unit { font-size:10px; fill:#5f6b73; }
               .flow-svg .fl-badge { font-size:7px; font-weight:700; fill:#fff; }
               /* Overload / over-power alarm (readings "al" bits): red banner over the box header */
               .flow-svg .alm rect { fill:#d32f2f; }
-              .flow-svg .alm text { font-size:9px; font-weight:700; fill:#fff; }
-              .flow-svg .alm { animation:almBlink 1s step-start infinite; }
+              .flow-svg .alm text { font-size:10px; font-weight:700; fill:#fff; }
+              .flow-svg .alm rect { animation:almBlink 1s step-start infinite; }
               .flow-svg .bx.alarm { stroke:#d32f2f; stroke-width:2.5; }
-              @keyframes almBlink { 50% { opacity:.35; } }
+              @keyframes almBlink { 50% { fill:#ff8a80; } }   /* solid: the box name never shows through */
               /* Aux relay overload: only the _|_ tap line under the source box blinks */
               .flow-svg .tap.alarm line { stroke:#d32f2f; animation:tapBlink 1s step-start infinite; }
               @keyframes tapBlink { 50% { opacity:.1; } }
@@ -162,117 +173,90 @@
               </div>
               <p id="tripMsg" class="ca-msg"></p>
             </div>
-            <svg class="flow-svg" viewBox="0 0 400 269" role="img" aria-label="Power flow: supply lines to outputs">
+            <div class="flow-wrap" id="flowWrap">
+            <svg class="flow-svg" viewBox="0 0 400 316" role="img" aria-label="Power flow: supply lines to outputs">
+              <!-- Soft colours with top-to-bottom shades; text in deep shades for contrast -->
               <defs>
-                <marker id="ah0" viewBox="0 0 8 8" refX="0" refY="4" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#c62828"/></marker>
-                <marker id="ah1" viewBox="0 0 8 8" refX="0" refY="4" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#f57f17"/></marker>
-                <marker id="ah2" viewBox="0 0 8 8" refX="0" refY="4" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#1565c0"/></marker>
-                <marker id="ah3" viewBox="0 0 8 8" refX="0" refY="4" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#2e7d32"/></marker>
+                <linearGradient id="gh1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e53935"/><stop offset="1" stop-color="#c62828"/></linearGradient><linearGradient id="gb1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff6f5"/><stop offset="1" stop-color="#fde2df"/></linearGradient>
+                <linearGradient id="gh2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffca28"/><stop offset="1" stop-color="#ffa000"/></linearGradient><linearGradient id="gb2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fffdf2"/><stop offset="1" stop-color="#fff1c4"/></linearGradient>
+                <linearGradient id="gh3" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#42a5f5"/><stop offset="1" stop-color="#1565c0"/></linearGradient><linearGradient id="gb3" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f3f9ff"/><stop offset="1" stop-color="#dbeafb"/></linearGradient>
+                <linearGradient id="gh4" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#66bb6a"/><stop offset="1" stop-color="#2e7d32"/></linearGradient><linearGradient id="gb4" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f4fbf4"/><stop offset="1" stop-color="#dcefdd"/></linearGradient>
               </defs>
-              <!-- Supply boxes (L1 L2 L3 Inverter) with all readings, plus a tap line + bar below -->
-              <rect id="bx1" class="bx" x="6" y="4" width="88" height="172" rx="7" fill="#ffebee" stroke="#ef9a9a"/>
-              <text x="50" y="20" class="fl-name" fill="#c62828">L1</text>
-              <g id="al1" class="alm off"><rect x="10" y="8" width="80" height="17" rx="4"/><text x="50" y="20" id="al1t">L1 OVERLOAD</text></g>
-              <text x="50" y="36" class="fl-lbl">Voltage</text>
-              <text x="50" y="51"><tspan class="fl-rv" id="v1">0</tspan><tspan class="fl-unit"> V</tspan></text>
-              <text x="50" y="66" class="fl-lbl">Current</text>
-              <text x="50" y="81"><tspan class="fl-rv" id="i1">0</tspan><tspan class="fl-unit"> A</tspan></text>
-              <text x="50" y="96" class="fl-lbl">Power</text>
-              <text x="50" y="111"><tspan class="fl-rv" id="p1">0</tspan><tspan class="fl-unit"> W</tspan></text>
-              <text x="50" y="126" class="fl-lbl">Energy</text>
-              <text x="50" y="141"><tspan class="fl-rv" id="e1">0</tspan><tspan class="fl-unit"> kWh</tspan></text>
-              <text x="50" y="156" class="fl-lbl">Cumulative</text>
-              <text x="50" y="171"><tspan class="fl-rv" id="c1">0</tspan><tspan class="fl-unit"> kWh</tspan></text>
-              <g id="tap1" class="tap">
-                <line x1="50" y1="176" x2="50" y2="182" stroke="#c62828" stroke-width="3"/>
-                <line x1="16" y1="182" x2="84" y2="182" stroke="#c62828" stroke-width="3" stroke-linecap="round"/>
-              </g>
-              <rect id="bx2" class="bx" x="106" y="4" width="88" height="172" rx="7" fill="#fffde7" stroke="#ffe082"/>
-              <text x="150" y="20" class="fl-name" fill="#f57f17">L2</text>
-              <g id="al2" class="alm off"><rect x="110" y="8" width="80" height="17" rx="4"/><text x="150" y="20" id="al2t">L2 OVERLOAD</text></g>
-              <text x="150" y="36" class="fl-lbl">Voltage</text>
-              <text x="150" y="51"><tspan class="fl-rv" id="v2">0</tspan><tspan class="fl-unit"> V</tspan></text>
-              <text x="150" y="66" class="fl-lbl">Current</text>
-              <text x="150" y="81"><tspan class="fl-rv" id="i2">0</tspan><tspan class="fl-unit"> A</tspan></text>
-              <text x="150" y="96" class="fl-lbl">Power</text>
-              <text x="150" y="111"><tspan class="fl-rv" id="p2">0</tspan><tspan class="fl-unit"> W</tspan></text>
-              <text x="150" y="126" class="fl-lbl">Energy</text>
-              <text x="150" y="141"><tspan class="fl-rv" id="e2">0</tspan><tspan class="fl-unit"> kWh</tspan></text>
-              <text x="150" y="156" class="fl-lbl">Cumulative</text>
-              <text x="150" y="171"><tspan class="fl-rv" id="c2">0</tspan><tspan class="fl-unit"> kWh</tspan></text>
-              <g id="tap2" class="tap">
-                <line x1="150" y1="176" x2="150" y2="182" stroke="#f57f17" stroke-width="3"/>
-                <line x1="116" y1="182" x2="184" y2="182" stroke="#f57f17" stroke-width="3" stroke-linecap="round"/>
-              </g>
-              <rect id="bx3" class="bx" x="206" y="4" width="88" height="172" rx="7" fill="#e3f2fd" stroke="#90caf9"/>
-              <text x="250" y="20" class="fl-name" fill="#1565c0">L3</text>
-              <g id="al3" class="alm off"><rect x="210" y="8" width="80" height="17" rx="4"/><text x="250" y="20" id="al3t">L3 OVERLOAD</text></g>
-              <text x="250" y="36" class="fl-lbl">Voltage</text>
-              <text x="250" y="51"><tspan class="fl-rv" id="v3">0</tspan><tspan class="fl-unit"> V</tspan></text>
-              <text x="250" y="66" class="fl-lbl">Current</text>
-              <text x="250" y="81"><tspan class="fl-rv" id="i3">0</tspan><tspan class="fl-unit"> A</tspan></text>
-              <text x="250" y="96" class="fl-lbl">Power</text>
-              <text x="250" y="111"><tspan class="fl-rv" id="p3">0</tspan><tspan class="fl-unit"> W</tspan></text>
-              <text x="250" y="126" class="fl-lbl">Energy</text>
-              <text x="250" y="141"><tspan class="fl-rv" id="e3">0</tspan><tspan class="fl-unit"> kWh</tspan></text>
-              <text x="250" y="156" class="fl-lbl">Cumulative</text>
-              <text x="250" y="171"><tspan class="fl-rv" id="c3">0</tspan><tspan class="fl-unit"> kWh</tspan></text>
-              <g id="tap3" class="tap">
-                <line x1="250" y1="176" x2="250" y2="182" stroke="#1565c0" stroke-width="3"/>
-                <line x1="216" y1="182" x2="284" y2="182" stroke="#1565c0" stroke-width="3" stroke-linecap="round"/>
-              </g>
-              <rect id="bx4" class="bx" x="306" y="4" width="88" height="172" rx="7" fill="#e8f5e9" stroke="#a5d6a7"/>
-              <text x="350" y="20" class="fl-name" fill="#2e7d32">Inverter</text>
-              <g id="al4" class="alm off"><rect x="310" y="8" width="80" height="17" rx="4"/><text x="350" y="20" id="al4t">INV OVERLOAD</text></g>
-              <text x="350" y="36" class="fl-lbl">Voltage</text>
-              <text x="350" y="51"><tspan class="fl-rv" id="v4">0</tspan><tspan class="fl-unit"> V</tspan></text>
-              <text x="350" y="66" class="fl-lbl">Current</text>
-              <text x="350" y="81"><tspan class="fl-rv" id="i4">0</tspan><tspan class="fl-unit"> A</tspan></text>
-              <text x="350" y="96" class="fl-lbl">Power</text>
-              <text x="350" y="111"><tspan class="fl-rv" id="p4">0</tspan><tspan class="fl-unit"> W</tspan></text>
-              <text x="350" y="126" class="fl-lbl">Energy</text>
-              <text x="350" y="141"><tspan class="fl-rv" id="e4">0</tspan><tspan class="fl-unit"> kWh</tspan></text>
-              <text x="350" y="156" class="fl-lbl">Cumulative</text>
-              <text x="350" y="171"><tspan class="fl-rv" id="c4">0</tspan><tspan class="fl-unit"> kWh</tspan></text>
-              <line x1="350" y1="176" x2="350" y2="182" stroke="#2e7d32" stroke-width="3"/>
-              <line x1="316" y1="182" x2="384" y2="182" stroke="#2e7d32" stroke-width="3" stroke-linecap="round"/>
-              <!-- Flow arrows (double line): id flSO = source S (0=L1 1=L2 2=L3 3=UPS) feeds output O (0=R 1=Y 2=B). -->
-              <!-- Hidden with class "off"; applyReadings() in app.js shows them from relayStatus. Lane order is fixed -->
-              <!-- so lines from one source never cross; a crossing only appears where it cannot be avoided. -->
-              <!-- Compact layout: source bar y=182, cross lanes every 7 units (189..224), -->
-              <!-- arrow paths end at 232 (arrow head reaches 243), output boxes at y=243. -->
-              <!-- L1 -> R -->
-              <g id="fl00" class="flw off"><path class="fl" d="M50 182 L50 232" stroke="#c62828" marker-end="url(#ah0)"/><path class="fl-in" d="M50 184 L50 232"/></g>
-              <!-- L2 -> Y -->
-              <g id="fl11" class="flw off"><path class="fl" d="M150 182 L150 232" stroke="#f57f17" marker-end="url(#ah1)"/><path class="fl-in" d="M150 184 L150 232"/></g>
-              <!-- L3 -> B -->
-              <g id="fl22" class="flw off"><path class="fl" d="M250 182 L250 232" stroke="#1565c0" marker-end="url(#ah2)"/><path class="fl-in" d="M250 184 L250 232"/></g>
-              <!-- L2 -> R -->
-              <g id="fl10" class="flw off"><path class="fl" d="M140 182 L140 189 L50 189 L50 232" stroke="#f57f17" marker-end="url(#ah1)"/><path class="fl-in" d="M140 184 L140 189 L50 189 L50 232"/></g>
-              <!-- L2 -> B -->
-              <g id="fl12" class="flw off"><path class="fl" d="M160 182 L160 196 L250 196 L250 232" stroke="#f57f17" marker-end="url(#ah1)"/><path class="fl-in" d="M160 184 L160 196 L250 196 L250 232"/></g>
-              <!-- L3 -> R -->
-              <g id="fl20" class="flw off"><path class="fl" d="M232 182 L232 203 L50 203 L50 232" stroke="#1565c0" marker-end="url(#ah2)"/><path class="fl-in" d="M232 184 L232 203 L50 203 L50 232"/></g>
-              <!-- L3 -> Y -->
-              <g id="fl21" class="flw off"><path class="fl" d="M240 182 L240 210 L150 210 L150 232" stroke="#1565c0" marker-end="url(#ah2)"/><path class="fl-in" d="M240 184 L240 210 L150 210 L150 232"/></g>
-              <!-- L1 -> B -->
-              <g id="fl02" class="flw off"><path class="fl" d="M68 182 L68 217 L250 217 L250 232" stroke="#c62828" marker-end="url(#ah0)"/><path class="fl-in" d="M68 184 L68 217 L250 217 L250 232"/></g>
-              <!-- L1 -> Y -->
-              <g id="fl01" class="flw off"><path class="fl" d="M60 182 L60 224 L150 224 L150 232" stroke="#c62828" marker-end="url(#ah0)"/><path class="fl-in" d="M60 184 L60 224 L150 224 L150 232"/></g>
-              <!-- UPS -> R -->
-              <g id="fl30" class="flw off"><path class="fl" d="M324 182 L324 189 L50 189 L50 232" stroke="#2e7d32" marker-end="url(#ah3)"/><path class="fl-in" d="M324 184 L324 189 L50 189 L50 232"/></g>
-              <!-- UPS -> Y -->
-              <g id="fl31" class="flw off"><path class="fl" d="M332 182 L332 203 L150 203 L150 232" stroke="#2e7d32" marker-end="url(#ah3)"/><path class="fl-in" d="M332 184 L332 203 L150 203 L150 232"/></g>
-              <!-- UPS -> B -->
-              <g id="fl32" class="flw off"><path class="fl" d="M340 182 L340 217 L250 217 L250 232" stroke="#2e7d32" marker-end="url(#ah3)"/><path class="fl-in" d="M340 184 L340 217 L250 217 L250 232"/></g>
-              <!-- Output boxes R / Y / B -->
-              <rect x="6" y="243" width="88" height="24" rx="6" fill="#ffcdd2" stroke="#ef9a9a"/>
-              <text x="50" y="259" class="fl-name" fill="#c62828">R Output</text>
-              <rect x="106" y="243" width="88" height="24" rx="6" fill="#fff59d" stroke="#ffe082"/>
-              <text x="150" y="259" class="fl-name" fill="#f57f17">Y Output</text>
-              <rect x="206" y="243" width="88" height="24" rx="6" fill="#bbdefb" stroke="#90caf9"/>
-              <text x="250" y="259" class="fl-name" fill="#1565c0">B Output</text>
+              <!-- Supply boxes (R Y B Inverter): shaded header band + all readings, tap line + bar below -->
+              <rect id="bx1" class="bx" x="2" y="4" width="96" height="208" rx="8" fill="url(#gb1)" stroke="#e57373"/>
+              <path d="M2 34 V12 a8 8 0 0 1 8 -8 H90 a8 8 0 0 1 8 8 V34 z" fill="url(#gh1)"/>
+              <text x="50" y="24" class="fl-hd" fill="#ffffff">R</text>
+              <g id="al1" class="alm off"><rect x="3" y="5" width="94" height="28" rx="7"/><text x="50" y="23" id="al1t">R OVERLOAD</text></g>
+              <text x="50" y="49" class="fl-lbl">Voltage</text>
+              <text x="50" y="67"><tspan class="fl-rv" id="v1">0</tspan><tspan class="fl-unit"> V</tspan></text>
+              <text x="50" y="83" class="fl-lbl">Current</text>
+              <text x="50" y="101"><tspan class="fl-rv" id="i1">0</tspan><tspan class="fl-unit"> A</tspan></text>
+              <text x="50" y="117" class="fl-lbl">Power</text>
+              <text x="50" y="135"><tspan class="fl-rv" id="p1">0</tspan><tspan class="fl-unit"> W</tspan></text>
+              <text x="50" y="151" class="fl-lbl">Energy</text>
+              <text x="50" y="169"><tspan class="fl-rv" id="e1">0</tspan><tspan class="fl-unit"> kWh</tspan></text>
+              <text x="50" y="185" class="fl-lbl">Cumulative</text>
+              <text x="50" y="203"><tspan class="fl-rv" id="c1">0</tspan><tspan class="fl-unit"> kWh</tspan></text>
+              <g id="tap1" class="tap"><line x1="50" y1="212" x2="50" y2="218" stroke="#e53935" stroke-width="3"/><line x1="8" y1="218" x2="92" y2="218" stroke="#e53935" stroke-width="3" stroke-linecap="round"/></g>
+              <rect id="bx2" class="bx" x="102" y="4" width="96" height="208" rx="8" fill="url(#gb2)" stroke="#ffc107"/>
+              <path d="M102 34 V12 a8 8 0 0 1 8 -8 H190 a8 8 0 0 1 8 8 V34 z" fill="url(#gh2)"/>
+              <text x="150" y="24" class="fl-hd" fill="#3e2700">Y</text>
+              <g id="al2" class="alm off"><rect x="103" y="5" width="94" height="28" rx="7"/><text x="150" y="23" id="al2t">Y OVERLOAD</text></g>
+              <text x="150" y="49" class="fl-lbl">Voltage</text>
+              <text x="150" y="67"><tspan class="fl-rv" id="v2">0</tspan><tspan class="fl-unit"> V</tspan></text>
+              <text x="150" y="83" class="fl-lbl">Current</text>
+              <text x="150" y="101"><tspan class="fl-rv" id="i2">0</tspan><tspan class="fl-unit"> A</tspan></text>
+              <text x="150" y="117" class="fl-lbl">Power</text>
+              <text x="150" y="135"><tspan class="fl-rv" id="p2">0</tspan><tspan class="fl-unit"> W</tspan></text>
+              <text x="150" y="151" class="fl-lbl">Energy</text>
+              <text x="150" y="169"><tspan class="fl-rv" id="e2">0</tspan><tspan class="fl-unit"> kWh</tspan></text>
+              <text x="150" y="185" class="fl-lbl">Cumulative</text>
+              <text x="150" y="203"><tspan class="fl-rv" id="c2">0</tspan><tspan class="fl-unit"> kWh</tspan></text>
+              <g id="tap2" class="tap"><line x1="150" y1="212" x2="150" y2="218" stroke="#ffb300" stroke-width="3"/><line x1="108" y1="218" x2="192" y2="218" stroke="#ffb300" stroke-width="3" stroke-linecap="round"/></g>
+              <rect id="bx3" class="bx" x="202" y="4" width="96" height="208" rx="8" fill="url(#gb3)" stroke="#64b5f6"/>
+              <path d="M202 34 V12 a8 8 0 0 1 8 -8 H290 a8 8 0 0 1 8 8 V34 z" fill="url(#gh3)"/>
+              <text x="250" y="24" class="fl-hd" fill="#ffffff">B</text>
+              <g id="al3" class="alm off"><rect x="203" y="5" width="94" height="28" rx="7"/><text x="250" y="23" id="al3t">B OVERLOAD</text></g>
+              <text x="250" y="49" class="fl-lbl">Voltage</text>
+              <text x="250" y="67"><tspan class="fl-rv" id="v3">0</tspan><tspan class="fl-unit"> V</tspan></text>
+              <text x="250" y="83" class="fl-lbl">Current</text>
+              <text x="250" y="101"><tspan class="fl-rv" id="i3">0</tspan><tspan class="fl-unit"> A</tspan></text>
+              <text x="250" y="117" class="fl-lbl">Power</text>
+              <text x="250" y="135"><tspan class="fl-rv" id="p3">0</tspan><tspan class="fl-unit"> W</tspan></text>
+              <text x="250" y="151" class="fl-lbl">Energy</text>
+              <text x="250" y="169"><tspan class="fl-rv" id="e3">0</tspan><tspan class="fl-unit"> kWh</tspan></text>
+              <text x="250" y="185" class="fl-lbl">Cumulative</text>
+              <text x="250" y="203"><tspan class="fl-rv" id="c3">0</tspan><tspan class="fl-unit"> kWh</tspan></text>
+              <g id="tap3" class="tap"><line x1="250" y1="212" x2="250" y2="218" stroke="#1e88e5" stroke-width="3"/><line x1="208" y1="218" x2="292" y2="218" stroke="#1e88e5" stroke-width="3" stroke-linecap="round"/></g>
+              <rect id="bx4" class="bx" x="302" y="4" width="96" height="208" rx="8" fill="url(#gb4)" stroke="#81c784"/>
+              <path d="M302 34 V12 a8 8 0 0 1 8 -8 H390 a8 8 0 0 1 8 8 V34 z" fill="url(#gh4)"/>
+              <text x="350" y="24" class="fl-hd" fill="#ffffff">Inverter</text>
+              <g id="al4" class="alm off"><rect x="303" y="5" width="94" height="28" rx="7"/><text x="350" y="23" id="al4t">INV OVERLOAD</text></g>
+              <text x="350" y="49" class="fl-lbl">Voltage</text>
+              <text x="350" y="67"><tspan class="fl-rv" id="v4">0</tspan><tspan class="fl-unit"> V</tspan></text>
+              <text x="350" y="83" class="fl-lbl">Current</text>
+              <text x="350" y="101"><tspan class="fl-rv" id="i4">0</tspan><tspan class="fl-unit"> A</tspan></text>
+              <text x="350" y="117" class="fl-lbl">Power</text>
+              <text x="350" y="135"><tspan class="fl-rv" id="p4">0</tspan><tspan class="fl-unit"> W</tspan></text>
+              <text x="350" y="151" class="fl-lbl">Energy</text>
+              <text x="350" y="169"><tspan class="fl-rv" id="e4">0</tspan><tspan class="fl-unit"> kWh</tspan></text>
+              <text x="350" y="185" class="fl-lbl">Cumulative</text>
+              <text x="350" y="203"><tspan class="fl-rv" id="c4">0</tspan><tspan class="fl-unit"> kWh</tspan></text>
+              <line x1="350" y1="212" x2="350" y2="218" stroke="#43a047" stroke-width="3"/><line x1="308" y1="218" x2="392" y2="218" stroke="#43a047" stroke-width="3" stroke-linecap="round"/>
+              <!-- Flow lines: straight runs with rounded corners from each source bar to its output
+                   box. Built by buildFlows() in app.js (ids fl00..fl32 = source S feeds output O);
+                   drawFlows() shows the active ones from relayStatus. Balls are in #flowBalls. -->
+              <g id="flows"></g>
+              <!-- Output boxes, spread across the width: R left, Y centre, B right (same band style as the supply headers) -->
+              <rect x="2" y="288" width="96" height="26" rx="8" fill="url(#gh1)" stroke="#e57373"/>
+              <text x="50" y="305.5" class="fl-hd fl-out" fill="#ffffff">R Output</text>
+              <rect x="152" y="288" width="96" height="26" rx="8" fill="url(#gh2)" stroke="#ffc107"/>
+              <text x="200" y="305.5" class="fl-hd fl-out" fill="#3e2700">Y Output</text>
+              <rect x="302" y="288" width="96" height="26" rx="8" fill="url(#gh3)" stroke="#64b5f6"/>
+              <text x="350" y="305.5" class="fl-hd fl-out" fill="#ffffff">B Output</text>
             </svg>
+            <div class="flow-balls" id="flowBalls"></div>
+            </div>
 
             <!-- Totals: plain row, no box -->
             <div class="total-row">

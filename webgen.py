@@ -21,10 +21,19 @@ OUT_MAP = "src/web_mappings.h"
 
 def get_version():
     """Build 'M.m.p.b' from the -D FIRMWARE_* flags + an incrementing build number."""
+    # A pre: script runs BEFORE PlatformIO turns build_flags into CPPDEFINES, so
+    # read the -D FIRMWARE_* values from the project's build_flags directly.
+    # (Reading CPPDEFINES here always fell back to 1.0.0.)
+    import re
     defines = {}
-    for item in env.get("CPPDEFINES", []):
-        if isinstance(item, (list, tuple)) and len(item) == 2:
-            defines[str(item[0])] = str(item[1]).strip('"')
+    try:
+        flags = env.GetProjectOption("build_flags")
+    except Exception:
+        flags = []
+    if isinstance(flags, str):
+        flags = [flags]
+    for m in re.finditer(r"-D\s*(FIRMWARE_(?:MAJOR|MINOR|PATCH))\s*=\s*(\d+)", " ".join(flags)):
+        defines[m.group(1)] = m.group(2)
     major = defines.get("FIRMWARE_MAJOR", "1")
     minor = defines.get("FIRMWARE_MINOR", "0")
     patch = defines.get("FIRMWARE_PATCH", "0")

@@ -94,6 +94,18 @@ static void onWsEvent(uint8_t num, WStype_t type, uint8_t *payload, size_t lengt
 
 void wsPushReadingsNow() { forceReadings = true; }
 
+void wsPauseForOta() {
+    ws.close();   // disconnects every client and stops listening
+    for (uint8_t i = 0; i < WEBSOCKETS_SERVER_CLIENT_MAX; i++) clients[i].used = false;
+    recount();
+    lastWifiJson = String();
+    lastCloudJson = String();
+}
+
+void wsResumeAfterOta() {
+    ws.begin();   // pages reconnect on their own
+}
+
 // ----------------------------------------------------------------------------
 void initWsEvents() {
     ws.onEvent(onWsEvent);

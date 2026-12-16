@@ -31,7 +31,37 @@
   <!-- Logs -->
   <div class="aipc-tabs">
     <button class="aipc-tab on" data-tab="ev">Events</button>
-    <button class="aipc-tab" data-tab="log">Device log</button>    <button class="aipc-refresh" title="Refresh">&#x21bb;</button>
+    <button class="aipc-tab" data-tab="log">Device log</button>
+    <button class="aipc-tab" data-tab="ota">Software update</button>
+    <button class="aipc-refresh" title="Refresh">&#x21bb;</button>
   </div>
   <div class="aipc-panel" data-panel="ev"><div class="aipc-empty">Loading events…</div></div>
-  <div class="aipc-panel" data-panel="log" style="display:none"><div class="aipc-empty">Loading log…</div></div></div>
+  <div class="aipc-panel" data-panel="log" style="display:none"><div class="aipc-empty">Loading log…</div></div>
+
+  <!-- Software update: WiFi module (ESP) and main module (STM), each with its own button.
+       ESP = ThingsBoard FIRMWARE package "AIPC_ESP", STM = SOFTWARE package "AIPC_STM". -->
+  <div class="aipc-panel" data-panel="ota" style="display:none">
+    <div class="aipc-ota">
+      <div class="aipc-ota-card" data-ota="esp">
+        <div class="aipc-ota-h">WiFi module <span>(ESP)</span></div>
+        <div class="aipc-ota-row"><span>Running version</span><b data-o="cur">--</b></div>
+        <div class="aipc-ota-row"><span>Cloud version</span><b data-o="new">--</b></div>
+        <div class="aipc-ota-row"><span>Status</span><b data-o="st">--</b></div>
+        <div class="aipc-ota-bar"><i></i></div>
+        <button class="aipc-ota-btn" data-ota="esp" disabled>Update WiFi module</button>
+        <div class="aipc-ota-why"></div>
+        <div class="aipc-ota-msg"></div>
+      </div>
+      <div class="aipc-ota-card" data-ota="stm">
+        <div class="aipc-ota-h">Main module <span>(STM)</span></div>
+        <div class="aipc-ota-row"><span>Installed from cloud</span><b data-o="cur">--</b></div>
+        <div class="aipc-ota-row"><span>Cloud version</span><b data-o="new">--</b></div>
+        <div class="aipc-ota-row"><span>Status</span><b data-o="st">--</b></div>
+        <div class="aipc-ota-bar"><i></i></div>
+        <button class="aipc-ota-btn" data-ota="stm" disabled>Update main module</button>
+        <div class="aipc-ota-why"></div>
+        <div class="aipc-ota-msg"></div>
+      </div>
+    </div>
+  </div>
+</div>

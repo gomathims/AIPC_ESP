@@ -9,6 +9,7 @@
 #include <stdarg.h>
 
 #include "prefs_store.h"             // LittleFS-backed Preferences shim
+#include "debug_log.h"
 #include "preference_management.h"   // deviceName
 #include "meter_state.h"
 #include "cumulative_energy.h"
@@ -75,6 +76,7 @@ static uint8_t logCount = 0;
 static uint32_t logDropped = 0;
 static unsigned long lastLogFlush = 0;
 static uint64_t lastLogTs = 0;
+#define RTC_SETTLE_MS 15000UL   // after the time is sent to the RTC: don't judge it yet
 
 // ---- Low-level access + inbound MQTT for the OTA module --------------------
 bool cloudIsConnected()        { return mqttClient.connected(); }
@@ -92,8 +94,14 @@ static void onMqttMessage(char *topic, byte *payload, unsigned int len) {
         processOTASharedAttributes(doc);
     } else if (t.startsWith("v1/devices/me/rpc/request/")) {
         const char *method = doc["method"] | "";
-        if (strcmp(method, "startOTA") == 0) {
-            handleStartOTARpc(t.substring(strlen("v1/devices/me/rpc/request/")));
+        String reqId = t.substring(strlen("v1/devices/me/rpc/request/"));
+        if (strcmp(method, "startOTA") == 0) {             // WiFi module (ESP) firmware
+            handleStartOTARpc(reqId);
+        } else if (strcmp(method, "startStmOTA") == 0) {   // main module (STM) firmware
+            handleStartStmOTARpc(reqId);
+        } else if (strcmp(method, "getOtaStatus") == 0) {  // widget asks for a fresh status
+            publishOTAAttributes();
+            cloudPublish(("v1/devices/me/rpc/response/" + reqId).c_str(), "{\"success\":true}");
         }
     }
 }
@@ -166,6 +174,7 @@ static bool registerDevice(const String &email) {
     String resp = http.getString();
     http.end();
     cloudLogf("[CLOUD] device registration -> HTTP %d", code);
+    debugLog(DBG_CLOUD_REGISTER, 0, code);
 
     String mac = WiFi.macAddress();
     if (code == 200 || code == 201 || code == 202) {
@@ -214,15 +223,101 @@ static void publishAttributes() {
     mqttClient.publish(ATTRIBUTES_TOPIC, out.c_str());
 }
 
-// ---- Time-series helpers ---------------------------------------------------
-static uint64_t cloudEpochMs() {
-    time_t now = time(nullptr);
-    if (now < (time_t)LOG_TS_VALID_MIN) return 0;
-    return (uint64_t)now * 1000ULL;
+// ---- Time-series timestamps ------------------------------------------------
+// The ThingsBoard ts comes from the main module (STM) RTC. Internet (NTP) time is NOT
+// used as a timestamp, only to validate the RTC, and only while WiFi is connected:
+//   - RTC failed (time not set, or off by > RTC_MISMATCH_SEC): no ts is sent, so
+//     ThingsBoard stamps the data with its own arrival time.
+//   - Internet time failed (no NTP sync NTP_WAIT_MS after WiFi connected): the RTC
+//     can't be verified; its time is still used.
+// Each change of state is written to the device log ("[RTC] ...").
+#define RTC_MISMATCH_SEC   60L
+#define RTC_STALE_MS       30000UL   // no metering frame for this long: RTC time unknown
+#define RTC_CHECK_MS       5000UL
+#define NTP_WAIT_MS        120000UL  // WiFi up this long with no NTP sync = internet time failed
+
+enum TimeState : uint8_t { TIME_UNKNOWN, TIME_OK, TIME_RTC_FAIL, TIME_NET_FAIL };
+static TimeState timeState = TIME_UNKNOWN;
+static unsigned long wifiUpSince = 0;       // 0 = WiFi not connected
+static unsigned long lastRtcCheck = 0;
+
+// Main module RTC "now" as UTC ms, or 0 if unknown. curTime (from the metering frame)
+// is IST wall-clock encoded as an epoch, so subtract the IST offset; add the time
+// since that frame arrived.
+static uint64_t stmUtcMsNow() {
+    if (!meterDataValid || curTime < (time_t)TS_VALID_MIN) return 0;
+    unsigned long age = millis() - meterLastUpdate;
+    if (age > RTC_STALE_MS) return 0;
+    return (uint64_t)(curTime - GMT_OFFSET_SEC) * 1000ULL + age;
+}
+
+static void fmtIst(time_t utc, char *buf, size_t n) {
+    time_t local = utc + GMT_OFFSET_SEC;
+    struct tm t;
+    gmtime_r(&local, &t);
+    strftime(buf, n, "%Y-%m-%d %H:%M:%S", &t);
+}
+
+// Validate the RTC against internet time. Runs only while WiFi is connected; with
+// WiFi down nothing is checked and the last state is kept. Logs on each change.
+static void checkRtcTime() {
+    if (!portalWiFiConnected()) { wifiUpSince = 0; return; }
+    if (wifiUpSince == 0) wifiUpSince = millis() | 1UL;
+
+    // No (fresh) metering frame: the main module isn't talking; nothing to validate.
+    if (!meterDataValid || millis() - meterLastUpdate > RTC_STALE_MS) return;
+
+    TimeState prev = timeState;
+    char rtc[20], net[20];
+
+    if (curTime < (time_t)TS_VALID_MIN) {
+        // RTC lost its time (e.g. coin battery flat) - a failure even without internet.
+        if (prev == TIME_RTC_FAIL) return;
+        timeState = TIME_RTC_FAIL;   // set before logging: the log line uses this state
+        cloudLogf("[RTC] RTC FAILED: main module time not set (battery %.2f V) - cloud uses server time",
+                  bateryVoltag);
+        debugLog(DBG_RTC_UNSET, 0, (int32_t)lroundf(bateryVoltag * 100.0f));
+        return;
+    }
+    fmtIst((time_t)(stmUtcMsNow() / 1000ULL), rtc, sizeof(rtc));
+
+    if (!portalNtpSynced()) {
+        if (millis() - wifiUpSince < NTP_WAIT_MS || prev == TIME_NET_FAIL) return;
+        timeState = TIME_NET_FAIL;
+        cloudLogf("[RTC] INTERNET TIME FAILED: no NTP sync %lus after WiFi connected - RTC %s not verified",
+                  (millis() - wifiUpSince) / 1000UL, rtc);
+        debugLog(DBG_NET_TIME_FAIL, 0, (int32_t)((millis() - wifiUpSince) / 1000UL));
+        return;
+    }
+
+    // Time just sent to the RTC: wait for metering frames that carry it.
+    if (portalRtcSetAt() != 0 && millis() - portalRtcSetAt() < RTC_SETTLE_MS) return;
+
+    time_t ref = time(nullptr);
+    long diff = (long)((int64_t)(stmUtcMsNow() / 1000ULL) - (int64_t)ref);
+    fmtIst(ref, net, sizeof(net));
+    if (labs(diff) > RTC_MISMATCH_SEC) {
+        if (prev == TIME_RTC_FAIL) return;
+        timeState = TIME_RTC_FAIL;
+        cloudLogf("[RTC] RTC FAILED: RTC %s, internet %s (off by %ld s, battery %.2f V) - cloud uses server time",
+                  rtc, net, diff, bateryVoltag);
+        debugLog(DBG_RTC_MISMATCH, 0, (int32_t)diff);
+        return;
+    }
+    timeState = TIME_OK;
+    if (prev == TIME_RTC_FAIL || prev == TIME_NET_FAIL) {
+        cloudLogf("[RTC] time OK again: RTC %s, internet %s (off by %ld s)", rtc, net, diff);
+        debugLog(DBG_TIME_OK, 0, (int32_t)diff);
+    }
+}
+
+// ts for a reading/log sent now: the RTC, or 0 (server time) if the RTC failed.
+static uint64_t cloudTsMs() {
+    return (timeState == TIME_RTC_FAIL) ? 0 : stmUtcMsNow();
 }
 
 static JsonObject openTsValues(JsonDocument &doc) {
-    uint64_t ts = cloudEpochMs();
+    uint64_t ts = cloudTsMs();
     if (ts != 0) {
         if (ts <= lastLogTs) ts = lastLogTs + 1;
         lastLogTs = ts;
@@ -267,6 +362,9 @@ static void publishTelemetry() {
     mqttClient.publish(TELEMETRY_TOPIC, out.c_str());
 }
 
+// Debug log: connect failures once per outage (retries back off up to minutes).
+static bool mqttFailLogged = false, mqttWasUp = false;
+
 static void connectMQTT() {
     if (strlen(cloudToken) == 0) return;
     if (mqttClient.connect(deviceName, cloudToken, NULL)) {
@@ -276,13 +374,18 @@ static void connectMQTT() {
         mqttClient.subscribe("v1/devices/me/attributes/response/+");
         mqttClient.subscribe("v1/devices/me/rpc/request/+");
         requestOTASharedAttributes();
+        publishOTAAttributes();   // running versions + update state for the cloud widget
         lastTelemetry = 0;
         mqttBackoff = MQTT_BACKOFF_MIN;
         cloudLogf("[CLOUD] MQTT connected to %s as '%s'", THINGSBOARD_MQTT, deviceName);
+        debugLog(DBG_CLOUD_CONNECTED);
+        mqttFailLogged = false;
+        mqttWasUp = true;
     } else {
         cloudStatusMsg = "Connecting to cloud…";
         cloudLogf("[CLOUD] MQTT connect failed (state=%d), retry in %lus",
                   mqttClient.state(), mqttBackoff / 1000UL);
+        if (!mqttFailLogged) { mqttFailLogged = true; debugLog(DBG_CLOUD_FAILED, 0, mqttClient.state()); }
         mqttBackoff = min(mqttBackoff * 2, MQTT_BACKOFF_MAX);
     }
     mqttNextRetry = millis() + mqttBackoff;
@@ -319,13 +422,12 @@ void cloudLogf(const char *fmt, ...) {
 }
 
 void cloudPublishStmEvent(uint32_t flag, uint32_t prevFlag, uint32_t stmLocalTs, const char *message) {
-    // ThingsBoard ts (UTC ms) from the WiFi module clock, the same clock as the
-    // readings, so the readings snapshot below always lands in order with them.
-    // The event is queued the moment it arrives, so this is the event time even when
-    // it is sent later. evTime keeps the main module's own RTC time for display.
-    // Fallback when the WiFi module clock is not set: the STM time (IST -> UTC).
-    uint64_t ts = cloudEpochMs();
-    if (ts == 0 && stmLocalTs >= TS_VALID_MIN) ts = (uint64_t)(stmLocalTs - GMT_OFFSET_SEC) * 1000ULL;
+    // ThingsBoard ts (UTC ms) = the event's own main module RTC time (IST -> UTC),
+    // the same clock as the readings. If the RTC is mismatched with the internet
+    // time (checkRtcTime), no ts is sent and ThingsBoard uses its arrival time.
+    checkRtcTime();
+    uint64_t ts = 0;
+    if (timeState != TIME_RTC_FAIL && stmLocalTs >= TS_VALID_MIN) ts = (uint64_t)(stmLocalTs - GMT_OFFSET_SEC) * 1000ULL;
     // Two frames in the same second must not share a ts, or ThingsBoard keeps only one.
     static uint64_t lastEvTs = 0;
     JsonDocument doc;
@@ -373,7 +475,28 @@ static void flushQueue() {
     }
 }
 
+void cloudFlushForOta() {
+    while (logCount > 0 && mqttClient.connected() &&
+           mqttClient.publish(TELEMETRY_TOPIC, logQueue[logHead].c_str())) {
+        logQueue[logHead] = String();
+        logHead = (logHead + 1) % LOG_QUEUE_MAX;
+        logCount--;
+        yield();
+    }
+    // Whatever could not be sent is dropped: RAM for the download matters more.
+    for (uint8_t i = 0; i < LOG_QUEUE_MAX; i++) logQueue[i] = String();
+    logDropped += logCount;
+    logHead = 0;
+    logCount = 0;
+    if (mqttClient.connected()) mqttClient.loop();   // hand over received data
+}
+
 void serviceCloud() {
+    if (millis() - lastRtcCheck >= RTC_CHECK_MS) {
+        lastRtcCheck = millis();
+        checkRtcTime();
+    }
+
     if (!portalWiFiConnected()) return;
 
     if (registerPending) {
@@ -386,6 +509,7 @@ void serviceCloud() {
     if (!cloudEnabled) return;
 
     if (!mqttClient.connected()) {
+        if (mqttWasUp) { mqttWasUp = false; debugLog(DBG_CLOUD_LOST); }
         if ((long)(millis() - mqttNextRetry) >= 0) connectMQTT();
         return;
     }
@@ -412,6 +536,7 @@ void cloudDisconnect() {
     cloudToken[0] = '\0';
     saveCloud();
     if (mqttClient.connected()) mqttClient.disconnect();
+    mqttWasUp = false;               // user removed it: not a "link lost"
     cloudStatusMsg = "Successfully disconnected from the cloud";
     cloudLog("[CLOUD] disconnected from cloud (user request)");
 }

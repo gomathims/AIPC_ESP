@@ -24,6 +24,9 @@ String getCloudStatusJson();
 bool cloudIsConnected();
 const char *cloudAccessToken();
 bool cloudPublish(const char *topic, const char *payload);
+// Cloud OTA: send the queued log lines now and free the queue's RAM. MQTT stays
+// connected so the download progress still reaches the widget.
+void cloudFlushForOta();
 
 // Mirror a log line to the cloud (buffered until MQTT is up).
 void cloudLog(const String &msg);
