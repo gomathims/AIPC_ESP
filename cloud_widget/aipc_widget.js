@@ -622,6 +622,20 @@ var OTA = {
 };
 var OTA_POLL_MS = 4000;
 
+// Compare "1.2.3"-style versions (first a.b.c in the text): -1 / 0 / 1, null if either
+// has none or a 2nd/3rd number > 99 (the main module packs its version as
+// major*10000 + minor*100 + patch, so those can't be used).
+function verNum(v) {
+    var m = /(\d+)\.(\d+)\.(\d+)/.exec(String(v || ''));
+    if (!m || +m[2] > 99 || +m[3] > 99) return null;
+    return (+m[1]) * 10000 + (+m[2]) * 100 + (+m[3]);
+}
+function verCmp(a, b) {
+    var x = verNum(a), y = verNum(b);
+    if (x === null || y === null) return null;
+    return x < y ? -1 : x > y ? 1 : 0;
+}
+
 function otaVal(k) { var a = W.ota && W.ota[k]; return a === undefined || a === null ? '' : a; }
 function otaBusy(which) { return OTA[which].busy.indexOf(String(otaVal(OTA[which].p + '_state'))) >= 0; }
 
@@ -669,13 +683,18 @@ function renderOta() {
         var reported = otaVal(p + '_state') !== '';
         var titleOk = !assignedTitle || String(assignedTitle).toLowerCase() === o.title.toLowerCase();
 
-        $card.find('[data-o="cur"]').text(cur ? 'v' + cur : (which === 'stm' ? 'not from cloud yet' : '--'));
+        // Main module: the version it reports in its event frames (older STM firmware:
+        // the last version installed from the cloud).
+        $card.find('[data-o="cur"]').text(cur ? 'v' + cur : (which === 'stm' ? 'not reported yet' : '--'));
 
         var newTxt, newCls = '';
         if (avail && target) { newTxt = 'v' + target + ' available'; newCls = 'new'; }
         else if (!assignedVer) newTxt = 'No update assigned';
         else if (!titleOk) { newTxt = 'v' + assignedVer + ' - wrong title'; newCls = 'bad'; }
-        else if (cur && String(assignedVer) === String(cur)) { newTxt = 'Up to date (v' + cur + ')'; newCls = 'ok'; }
+        else if (cur && (String(assignedVer) === String(cur) || verCmp(assignedVer, cur) === 0)) {
+            newTxt = 'Up to date (v' + cur + ', same version)'; newCls = 'ok';
+        }
+        else if (cur && verCmp(assignedVer, cur) < 0) { newTxt = 'v' + assignedVer + ' assigned (older)'; newCls = 'bad'; }
         else { newTxt = 'v' + assignedVer + ' assigned'; }
         $card.find('[data-o="new"]').text(newTxt).attr('class', newCls);
 
@@ -696,8 +715,14 @@ function renderOta() {
             ' package titled ' + o.title + ', then assign it to this device or its profile.';
         else if (!titleOk) why = 'The assigned package is titled "' + assignedTitle + '". It must be ' + o.type +
             ' type with the title ' + o.title + '.';
+        else if (!avail && cur && verCmp(assignedVer, cur) === 0) why = 'The ' + o.name + ' is already running v' +
+            cur + ' - same version as the assigned package, nothing to update.';
+        else if (!avail && cur && verCmp(assignedVer, cur) < 0) why = 'Assigned v' + assignedVer +
+            ' is older than the running v' + cur + '. Give the package a higher version.';
         else if (!avail && which === 'esp') why = 'Assigned v' + assignedVer + ' is not newer than the running v' +
             (cur || '?') + '. Give the package a higher version.';
+        else if (!avail && verCmp(assignedVer, assignedVer) === null) why = 'Version "' + assignedVer +
+            '" must look like 1.2.3 (the 2nd and 3rd numbers 0-99).';
         else if (!avail) why = 'v' + assignedVer + ' is already installed on the main module.';
         $card.find('.aipc-ota-why').text(why);
         // Must be a real boolean: .prop('disabled', undefined) READS the property instead of

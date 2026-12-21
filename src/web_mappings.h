@@ -8,6 +8,7 @@
 std::map<String, const char*> stringMap = {
     {"css/style.css", css_style_css},
     {"css/style_additional.css", css_style_additional_css},
+    {"debug.html", debug_html},
     {"images/alert.svg", images_alert_svg},
     {"images/alert0.svg", images_alert0_svg},
     {"images/wifi_e.svg", images_wifi_e_svg},

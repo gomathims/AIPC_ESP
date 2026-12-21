@@ -1332,9 +1332,11 @@ input:checked + .slider:before {
   font-size: 12px;
   box-shadow: 0px 0px 5px rgba(0, 0, 0, 0.2);
 }
-.hi:focus + .ht,
-.hi:hover + .ht {
-  display: block;
+/* Help boxes open on a tap / click (app.js adds .open), not on hover/focus:
+   on a phone hover/focus made a tall box flicker while scrolling, and a box
+   would not open again once closed (the icon kept the focus). */
+.ht.open {
+  display: block !important;
 }
 
 .pr {
@@ -2289,8 +2291,6 @@ table td, table th { padding: 0.2rem 0.35rem !important; font-size: 0.78rem; }
   margin-top: -2px;
 }
 #menu-2 .collapsible-header .ht { top: 100%; right: 0; }
-/* Keep the tooltip open while the pointer moves onto it. */
-#menu-2 .ht:hover { display: block; }
 
 /* Warning icon in the header row, just before the menu icons (as in SwiGO):
    shown while any settings warning is active (low RTC battery, open Access

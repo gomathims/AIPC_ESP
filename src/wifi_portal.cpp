@@ -16,6 +16,7 @@
 
 #include "meter_state.h"
 #include "stm_ota.h"
+#include "stm_version.h"      // main module firmware version (event frame)
 #include "cloud_mqtt.h"
 #include "event_log.h"
 #include "debug_log.h"
@@ -297,6 +298,7 @@ String portalReadingsJson() {
     doc["timeSynced"] = timeSynced;
     doc["relayStatus"] = relayStatus;
     doc["al"] = stmAlarm;   // overload / over-power alarm bits (meter_state.h)
+    doc["stmVer"] = stmVersionString();   // main module firmware, "" until it reports one
 
     String out;
     serializeJson(doc, out);
@@ -586,6 +588,7 @@ static void handleOtaUpload() {
 #define STM_FW_PATH "/stm32fw.bin"
 
 static bool stmUploadAuthOk = false;
+static bool stmUploadSameVer = false;   // file name has the version the main module runs
 static File stmFwFile;
 
 static void handleSTM32Upload() {
@@ -593,13 +596,23 @@ static void handleSTM32Upload() {
     if (up.status == UPLOAD_FILE_START) {
         bool pinOk = server.hasArg("authPin") && verifyDevicePin(server.arg("authPin").c_str());
         stmUploadAuthOk = isAuthed() && pinOk;
+        stmUploadSameVer = false;
         if (!stmUploadAuthOk) return;
+        // A .bin does not say its version, but its name may (e.g. AIPC_STM_v1.0.1.bin).
+        // If that is the version the main module already runs, there is nothing to do.
+        uint32_t fileVer;
+        if (stmVersionKnown() && parseFwVersion(up.filename.c_str(), fileVer) &&
+            fileVer == stmVersionRaw()) {
+            stmUploadSameVer = true;
+            debugLog(DBG_OTA, DBG_OTA_STM_SAME, (int32_t)fileVer);
+            return;
+        }
         debugLog(DBG_OTA, DBG_OTA_STM_WEB_START, 0);
         if (stmFwFile) stmFwFile.close();   // a previous upload that never reached _END
         LittleFS.remove(STM_FW_PATH);
         stmFwFile = LittleFS.open(STM_FW_PATH, "w");
     } else if (up.status == UPLOAD_FILE_WRITE) {
-        if (!stmUploadAuthOk || !stmFwFile) return;
+        if (!stmUploadAuthOk || stmUploadSameVer || !stmFwFile) return;
         stmFwFile.write(up.buf, up.currentSize);
     } else if (up.status == UPLOAD_FILE_END) {
         if (stmFwFile) stmFwFile.close();
@@ -611,6 +624,12 @@ static void onSTM32UploadFinished() {
     if (!stmUploadAuthOk) {
         debugLog(DBG_OTA, DBG_OTA_WEB_PIN, 2);
         server.send(403, "text/plain", "Incorrect PIN or unauthorized");
+        return;
+    }
+    if (stmUploadSameVer) {
+        String v = stmVersionString();
+        server.send(409, "text/plain", "The main module is already running v" + v +
+                    " - this file has the same version. Nothing to update.");
         return;
     }
     // Blocking: handshake, switch to 8E1, erase, stream, GO, restore 8N1.
@@ -700,6 +719,10 @@ static void registerRoutes() {
         doc["inProgress"] = (bool)stmOtaInProgress;
         doc["progress"] = stmOtaProgress;
         doc["message"] = stmOtaMessage;
+        // Main module firmware version and a counter that goes up with every event frame
+        // carrying it: the page reads both before an update and watches them after it.
+        doc["version"] = stmVersionString();
+        doc["versionSeq"] = stmVersionSeq();
         String out;
         serializeJson(doc, out);
         server.send(200, "application/json", out);

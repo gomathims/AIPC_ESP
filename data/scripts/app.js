@@ -59,6 +59,8 @@ function applyReadings(d) {
   // Home tab and Settings > Device Time both show the STM32 RTC time.
   $("systemTime").textContent = t;
   if ($("rtcTime")) $("rtcTime").textContent = t;
+  // Main module firmware (from its event frames; "" until it has sent one).
+  if ($("stmVersion")) $("stmVersion").textContent = d.stmVer ? "v" + d.stmVer : "not reported yet";
   if ($("battV")) $("battV").textContent = n1(d.batt);
   var battLow = Number(d.batt) < 1.5;
   if ($("batteryChip")) $("batteryChip").classList.toggle("low", battLow);
@@ -863,14 +865,51 @@ function firmwareUpdate(e) {
 // One button does both stages with one PIN: push the image to the front-end
 // (staged in its bank 2), then install it (bootloader copies bank 2 over the
 // application and restarts). Only the STM32 restarts, not the ESP.
+// Version in a file name: "AIPC_STM_v1.0.1.bin", "firmware_v1.16.4.241_2026-09-17.bin"
+// -> "1.0.1" / "1.16.4" (first a.b.c). null if none, or minor / patch > 99 (the main
+// module packs its version as major*10000 + minor*100 + patch). Same rule as the ESP.
+function fwVerFromName(s) {
+  var m = /(^|[^0-9])(\d+)\.(\d+)\.(\d+)/.exec(s || "");
+  if (!m) return null;
+  var a = +m[2], b = +m[3], c = +m[4];
+  if (b > 99 || c > 99) return null;
+  return a + "." + b + "." + c;
+}
+
+function stmStatus() {
+  return fetch("/api/getSTM32OtaStatus").then(guard).then(function (r) { return r.json(); });
+}
+
 function stm32Update(e) {
   e.preventDefault();
   var f = $("stmFirmware").files[0];
   if (!f) { setMsg("stmOtaMsg", "Choose a .bin file.", false); return false; }
-  if (!window.confirm("Update the main module firmware?\n\nMetering stops while it is flashed and restarted. Do not power off.")) return false;
-  var pin = window.prompt("Enter your device PIN to update the main module:");
-  if (pin === null) return false;
-  if (!/^\d{4}$/.test(pin)) { setMsg("stmOtaMsg", "Enter your 4-digit PIN.", false); return false; }
+  stmStatus().then(function (st) {
+    var cur = st.version || "", fileVer = fwVerFromName(f.name);
+    // Same version: refuse here (the device refuses it too).
+    if (cur && fileVer && fileVer === cur) {
+      setMsg("stmOtaMsg", "The main module is already running v" + cur + " - this file (" + f.name +
+             ") has the same version. Nothing to update.", false);
+      return;
+    }
+    var info = "";
+    if (fileVer) info += "\n\nFile version: v" + fileVer;
+    if (cur) info += (fileVer ? "\n" : "\n\n") + "Running now: v" + cur;
+    if (!fileVer) info += "\n(The file name has no version - it is checked after the install.)";
+    if (fileVer && cur && stmVerNum(fileVer) < stmVerNum(cur)) info += "\n\nNOTE: this is an OLDER version.";
+    if (!window.confirm("Update the main module firmware?" + info +
+        "\n\nMetering stops while it is flashed and restarted. Do not power off.")) return;
+    var pin = window.prompt("Enter your device PIN to update the main module:");
+    if (pin === null) return;
+    if (!/^\d{4}$/.test(pin)) { setMsg("stmOtaMsg", "Enter your 4-digit PIN.", false); return; }
+    stmSendAndInstall(f, pin, st.versionSeq || 0, cur, fileVer);
+  }).catch(function () { setMsg("stmOtaMsg", "Could not read the main module status.", false); });
+  return false;
+}
+
+function stmVerNum(v) { var p = String(v).split("."); return (+p[0]) * 10000 + (+p[1]) * 100 + (+p[2]); }
+
+function stmSendAndInstall(f, pin, seqBefore, verBefore, fileVer) {
   var q = "?authPin=" + encodeURIComponent(pin);
   setMsg("stmOtaMsg", "Step 1/2: sending firmware to the main module… this can take a minute.", true);
   var fd = new FormData();
@@ -883,12 +922,43 @@ function stm32Update(e) {
       return fetch("/applySTM32" + q, { method: "POST" })
         .then(guard)
         .then(function (r2) { return r2.text().then(function (t2) {
-          if (r2.ok) { setMsg("stmOtaMsg", "Update complete. Main module restarted.", true); }
-          else { setMsg("stmOtaMsg", t2 || "Install failed.", false); }
+          if (r2.ok) stmCheckVersion(seqBefore, verBefore, fileVer);
+          else setMsg("stmOtaMsg", t2 || "Install failed.", false);
         }); }, function () { setMsg("stmOtaMsg", "Install request failed.", false); });
     }); })
     .catch(function () { setMsg("stmOtaMsg", "Upload failed.", false); });
-  return false;
+}
+
+// After the install: the main module sends an event frame with its version when it
+// starts. Wait for it (up to ~30 s) and say what it runs now.
+function stmCheckVersion(seqBefore, verBefore, fileVer) {
+  var tries = 0;
+  setMsg("stmOtaMsg", "Installed. Waiting for the main module to report its version…", true);
+  (function poll() {
+    stmStatus().then(function (st) {
+      var now = st.version || "";
+      if (now && st.versionSeq !== seqBefore) {
+        var was = verBefore && verBefore !== now ? " (was v" + verBefore + ")" : "";
+        if (verBefore && now === verBefore) {
+          setMsg("stmOtaMsg", "Installed, but the main module still reports v" + now +
+                 " - the same version as before" + (fileVer ? " (the file name says v" + fileVer + ")" : "") +
+                 ". Check the version compiled into the main module firmware.", false);
+        } else if (fileVer && now !== fileVer) {
+          setMsg("stmOtaMsg", "Main module now reports v" + now + was + ", but the file name says v" +
+                 fileVer + ".", false);
+        } else {
+          setMsg("stmOtaMsg", "Update complete. Main module now runs v" + now + was + ".", true);
+        }
+        return;
+      }
+      if (++tries >= 20) {
+        setMsg("stmOtaMsg", "Update complete. Main module restarted, but it did not report a version " +
+               "(older main module firmware?).", true);
+        return;
+      }
+      setTimeout(poll, 1500);
+    }).catch(function () { if (++tries < 20) setTimeout(poll, 1500); });
+  })();
 }
 
 // ---------- event log ----------
@@ -992,3 +1062,41 @@ window.addEventListener("load", function () {
   setInterval(function () { if (tabVisible("menu-1")) loadHomeLog(); }, 10000);
   setInterval(function () { if (tabVisible("menu-3")) loadProtection(); }, 3000);
 });
+
+// ---------------------------------------------------------------------------
+// "i" help icons (every page section and the protection boxes).
+// The yellow box keeps its place under the icon, but opens on a
+// tap / click / Enter and closes on a second tap, a tap outside it, or Esc.
+// Hover/focus is not used here: on a phone the tall inverter box flickered while
+// scrolling and, once closed, would not open again (the icon kept the focus).
+// ---------------------------------------------------------------------------
+(function () {
+  function closeAll() {
+    var open = document.querySelectorAll(".ht.open");
+    for (var i = 0; i < open.length; i++) open[i].classList.remove("open");
+  }
+
+  function toggle(icon) {
+    var tip = icon.nextElementSibling;
+    if (!tip) return;
+    var wasOpen = tip.classList.contains("open");
+    closeAll();
+    if (!wasOpen) tip.classList.add("open");
+  }
+
+  document.addEventListener("click", function (e) {
+    var t = e.target;
+    if (!t || !t.closest) return;
+    var icon = t.closest(".hi");
+    if (icon) { e.preventDefault(); toggle(icon); return; }
+    if (!t.closest(".ht")) closeAll();   // tap outside
+  });
+
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape") { closeAll(); return; }
+    if (e.key === "Enter" && e.target && e.target.matches && e.target.matches(".hi")) {
+      e.preventDefault();
+      toggle(e.target);
+    }
+  });
+})();

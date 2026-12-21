@@ -14,6 +14,7 @@
 #include "ws_events.h"
 #include "cumulative_energy.h"
 #include "tft_display.h"
+#include "stm_version.h"        // main module firmware version from the event frame
 
 
 // STM32 front-end frame calibration (unchanged from the original bring-up code).
@@ -81,13 +82,18 @@ typedef struct event{
 
 event arrEvent[20];
 // Event frame STM -> ESP:
-// [0]=0xEE [1]=0xAE [2]=LEN(8) [3..6]=time uint32 LE [7..10]=eventFlag uint32 LE
-// [11]=checksum = ~(sum of bytes [2..10])                     total 12 bytes
-#define EVENT_HEADER1      0xEE
-#define EVENT_HEADER2      0xAE
-#define EVENT_PAYLOAD_LEN  8
-#define EVENT_FRAME_LEN    (2 + 1 + EVENT_PAYLOAD_LEN + 1)
-uint8_t structTemp[EVENT_FRAME_LEN];
+// [0]=0xEE [1]=0xAE [2]=LEN [3..6]=time uint32 LE [7..10]=eventFlag uint32 LE
+//   LEN 12 (current STM): [11..14]=firmware version uint32 LE (major*10000 +
+//                          minor*100 + patch, see stm_version.h), [15]=checksum   16 bytes
+//   LEN 8  (older STM):   [11]=checksum                                           12 bytes
+// checksum = ~(sum of bytes [2 .. LEN+2])
+#define EVENT_HEADER1        0xEE
+#define EVENT_HEADER2        0xAE
+#define EVENT_PAYLOAD_LEN_V1 8
+#define EVENT_PAYLOAD_LEN_V2 12
+#define EVENT_FRAME_LEN_MIN  (2 + 1 + EVENT_PAYLOAD_LEN_V1 + 1)
+#define EVENT_FRAME_LEN_MAX  (2 + 1 + EVENT_PAYLOAD_LEN_V2 + 1)
+uint8_t structTemp[EVENT_FRAME_LEN_MAX];
 uint8_t eventWriteIndex = -1;
 
 // Last STM32 event-flag snapshot, used to diff incoming frames into individual
@@ -306,13 +312,35 @@ static void processStmEvent(const event &e) {
     stmAlarm = (uint16_t)((flag >> 11) & 0x1FFF);   // bits 11..23, see meter_state.h
 }
 
+// One checked event frame (payload = frame bytes [3..], len 8 or 12). Also called
+// from stm_ota.cpp while it watches the UART for the STM restarting after an update,
+// so the restart event (with the new firmware version) is not lost.
+void stmEventFramePayload(const uint8_t *payload, uint8_t len) {
+    uint32_t evTime, evFlag;
+    memcpy(&evTime, &payload[0], 4);
+    memcpy(&evFlag, &payload[4], 4);
+    if (len >= EVENT_PAYLOAD_LEN_V2) {
+        uint32_t ver;
+        memcpy(&ver, &payload[8], 4);
+        stmVersionReported(ver);
+    }
+
+    eventWriteIndex++;
+    if(eventWriteIndex >= 20){
+        eventWriteIndex = 0;
+    }
+    arrEvent[eventWriteIndex].carryEventTime = (time_t)evTime;
+    arrEvent[eventWriteIndex].carryEventFlag = evFlag;
+    processStmEvent(arrEvent[eventWriteIndex]);
+}
+
 static void uartCollection() {
     while (Serial.available()) {
         // Peek the 4-byte marker without over-consuming on mismatch.
         if (Serial.peek() != 'S') { 
             if(Serial.peek() == EVENT_HEADER1){
-                // Wait until the whole frame is here, so readBytes never blocks
-                if (Serial.available() < EVENT_FRAME_LEN) {
+                // Wait until at least the shorter frame is here, so readBytes never blocks
+                if (Serial.available() < EVENT_FRAME_LEN_MIN) {
                     break;
                 }
                 structTemp[0] = Serial.read();                 // 0xEE
@@ -320,30 +348,28 @@ static void uartCollection() {
                     continue;
                 }
                 structTemp[1] = Serial.read();                 // 0xAE
-                if (Serial.peek() != EVENT_PAYLOAD_LEN) {      // wrong length: resync
-                    continue;
+                uint8_t len = (uint8_t)Serial.peek();
+                if (len != EVENT_PAYLOAD_LEN_V1 && len != EVENT_PAYLOAD_LEN_V2) {
+                    continue;                                  // wrong length: resync
                 }
-                Serial.readBytes(&structTemp[2], EVENT_FRAME_LEN - 2);
+                // LEN byte + payload + checksum. The STM sends the frame in one go, so
+                // the rest is at most ~1 ms behind (16 bytes at 115200 baud).
+                const int need = 1 + len + 1;
+                unsigned long waitStart = millis();
+                while (Serial.available() < need && millis() - waitStart < 20) { delay(1); }
+                if (Serial.available() < need) {
+                    continue;                                  // frame cut short: resync
+                }
+                Serial.readBytes(&structTemp[2], need);
 
                 uint8_t sum = 0;
-                for (uint8_t i = 2; i < (EVENT_FRAME_LEN - 1); i++) {
+                for (uint8_t i = 2; i < 3 + len; i++) {
                     sum += structTemp[i];
                 }
-                if ((uint8_t)~sum != structTemp[EVENT_FRAME_LEN - 1]) {
+                if ((uint8_t)~sum != structTemp[3 + len]) {
                     continue;                                  // bad checksum: discard frame
                 }
-
-                uint32_t evTime, evFlag;
-                memcpy(&evTime, &structTemp[3], 4);
-                memcpy(&evFlag, &structTemp[7], 4);
-
-                eventWriteIndex++;
-                if(eventWriteIndex >= 20){
-                    eventWriteIndex = 0;
-                }
-                arrEvent[eventWriteIndex].carryEventTime = (time_t)evTime;
-                arrEvent[eventWriteIndex].carryEventFlag = evFlag;
-                processStmEvent(arrEvent[eventWriteIndex]);
+                stmEventFramePayload(&structTemp[3], len);
                 continue;
             }
             
@@ -466,6 +492,8 @@ void loop() {
     }
     // Cloud OTA for the main module (STM): download, send over the UART, install.
     if (stmCloudState == STMC_DOWNLOADING) performStmOTAUpdate();
+    // ...then check the version the main module reports after it restarted.
+    serviceStmOtaVerify();
     // Record the boot/restart event to flash once the clock is available.
     serviceEventLog();
     // Debug log: boot row, RTC battery low / OK, AP clients joining / leaving.

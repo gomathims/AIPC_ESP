@@ -49,7 +49,8 @@ struct FirmwareInfo {
     uint32_t size;
     char checksum[65];      // MD5=32 hex, SHA256=64 hex
     char checksumAlg[16];   // "MD5", "SHA256", etc.
-    bool available;         // ESP: newer than the running version; STM: differs from the installed one
+    bool available;         // newer than the running version (STM: as reported in its event
+                            // frame; older STM firmware without it: differs from the last cloud install)
 };
 
 // WiFi module (ESP)
@@ -70,6 +71,8 @@ void handleStartStmOTARpc(const String &requestId);   // "startStmOTA" -> main m
 bool performOTAUpdate();      // ESP: run from loop() while otaState == OTA_DOWNLOADING
 bool performStmOTAUpdate();   // STM: run from loop() while stmCloudState == STMC_DOWNLOADING
 bool isOTAUpdateAvailable();
+void otaOnStmVersionChanged();   // stm_version.cpp: main module reported a (new) version
+void serviceStmOtaVerify();      // loop(): after a cloud install, check the version it reports
 void publishOTAAttributes();
 void requestOTASharedAttributes();
 void initOTA();

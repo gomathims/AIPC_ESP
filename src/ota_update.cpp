@@ -15,6 +15,7 @@
 #include "meter_state.h"         // meterDataValid / meterLastUpdate
 #include "prefs_store.h"         // installed main module version
 #include "debug_log.h"
+#include "stm_version.h"         // main module version from its event frames
 #include "wifi_portal.h"         // portalPauseForOta / portalResumeAfterOta
 #include "ws_events.h"           // wsPauseForOta / wsResumeAfterOta
 
@@ -64,6 +65,15 @@ char stmCloudError[96] = {0};
 static char stmInstalledVersion[32] = {0};   // last version installed from the cloud
 static Preferences stmPrefs;
 static const char *STM_NS = "stmfw";
+
+// After a cloud install: wait for the main module to report its version (its restart
+// event frame), then compare it with the package. See serviceStmOtaVerify().
+#define STM_VERIFY_TIMEOUT_MS 30000UL
+static bool     stmVerifyPending = false;
+static uint32_t stmVerifyStart = 0;
+static uint32_t stmVerifySeq = 0;        // stmVersionSeq() before the install
+static uint32_t stmVerifyPrevRaw = 0;    // version reported before the install
+static bool     stmVerifyPrevKnown = false;
 
 static uint32_t otaRequestId = 9000;
 
@@ -149,12 +159,28 @@ bool isOTAUpdateAvailable() {
     return false;
 }
 
-// The STM's running version is not reported by the main module, so "available" means:
-// a main module package is assigned and it is not the one last installed from the cloud.
+// Main module: the assigned package must be NEWER than the version the main module
+// reports in its event frames (same rule as the WiFi module). Older STM firmware does
+// not report one: then "available" means it is not the one last installed from the cloud.
 static bool isStmUpdateAvailable() {
     if (targetStmFirmware.version[0] == '\0') return false;
     if (strcasecmp(targetStmFirmware.title, OTA_STM_TITLE) != 0) return false;
+    if (stmVersionKnown()) {
+        uint32_t t;
+        if (!parseFwVersion(targetStmFirmware.version, t)) return false;   // no a.b.c, or a part > 99
+        return t > stmVersionRaw();
+    }
     return strcmp(targetStmFirmware.version, stmInstalledVersion) != 0;
+}
+
+// Version the main module runs, for the cloud: its own report, else the last cloud install.
+static String stmCurrentVersion() {
+    return stmVersionKnown() ? stmVersionString() : String(stmInstalledVersion);
+}
+
+void otaOnStmVersionChanged() {
+    targetStmFirmware.available = isStmUpdateAvailable();
+    publishOTAAttributes();
 }
 
 // Both processors' update state, as client attributes (read by the cloud widget) and
@@ -174,7 +200,7 @@ void publishOTAAttributes() {
     jsonDoc["fw_error"] = otaErrorMessage;
 
     jsonDoc["current_sw_title"] = OTA_STM_TITLE;
-    jsonDoc["current_sw_version"] = stmInstalledVersion;
+    jsonDoc["current_sw_version"] = stmCurrentVersion();
     jsonDoc["sw_update_available"] = targetStmFirmware.available;
     jsonDoc["target_sw_version"] = targetStmFirmware.available ? targetStmFirmware.version : "";
     jsonDoc["sw_state"] = stmStateStr(stmCloudState);
@@ -527,7 +553,29 @@ static bool runEspOtaDownload() {
 // Main module (STM32)
 // ============================================================================
 void handleStartStmOTARpc(const String &requestId) {
-    if (!targetStmFirmware.available) { rpcReply(requestId, false, "No main module update available"); return; }
+    // Re-check against the version the main module reports right now.
+    if (targetStmFirmware.version[0]) targetStmFirmware.available = isStmUpdateAvailable();
+    if (!targetStmFirmware.available) {
+        char msg[120];
+        uint32_t t;
+        bool parsed = targetStmFirmware.version[0] && parseFwVersion(targetStmFirmware.version, t);
+        String cur = stmVersionString();
+        if (targetStmFirmware.version[0] && !parsed) {
+            snprintf(msg, sizeof(msg), "Version '%s' is not like 1.2.3 (each part after the first 0-99)",
+                     targetStmFirmware.version);
+        } else if (parsed && stmVersionKnown() && t == stmVersionRaw()) {
+            snprintf(msg, sizeof(msg), "Main module already runs v%s - same version, nothing to update",
+                     cur.c_str());
+            debugLog(DBG_OTA, DBG_OTA_STM_SAME, (int32_t)t);
+        } else if (parsed && stmVersionKnown() && t < stmVersionRaw()) {
+            snprintf(msg, sizeof(msg), "v%s is older than the main module's v%s - assign a newer version",
+                     targetStmFirmware.version, cur.c_str());
+        } else {
+            snprintf(msg, sizeof(msg), "No main module update available");
+        }
+        rpcReply(requestId, false, msg);
+        return;
+    }
     if (WiFi.status() != WL_CONNECTED) { rpcReply(requestId, false, "WiFi not connected"); return; }
     if (stmOtaBusy()) { rpcReply(requestId, false, "Main module update already in progress"); return; }
     if (espOtaBusy()) { rpcReply(requestId, false, "WiFi module update in progress - try after it finishes"); return; }
@@ -701,19 +749,61 @@ static bool runStmOta() {
     stmCloudProgress = 100;
     publishStmProgress();
 
+    stmVerifyPrevRaw   = stmVersionRaw();
+    stmVerifyPrevKnown = stmVersionKnown();
+    stmVerifySeq       = stmVersionSeq();   // before apply: its restart frame may come in during it
     r = stmOtaApply();
     if (r != STM_OTA_OK) return stmFail("install: %s", stmOtaResultName(r));
 
-    // ---- Done ----------------------------------------------------------------
+    // ---- 4. Verify: the main module reports its version in the event frame it sends
+    // when it starts. serviceStmOtaVerify() (loop) compares it with the package. The
+    // state stays APPLYING until then, so no other update can start meanwhile.
+    stmVerifyPending = true;
+    stmVerifyStart = millis();
+    cloudLogf("[OTA] main module restarted, waiting for it to report its version");
+    return true;
+}
+
+// Record a successful install (installed version kept for STM firmware that does not
+// report its own version) and tell the cloud.
+static void stmInstalled(const char *note) {
     strncpy(stmInstalledVersion, targetStmFirmware.version, sizeof(stmInstalledVersion) - 1);
     stmPrefs.begin(STM_NS, false);
     stmPrefs.putString("ver", stmInstalledVersion);
     stmPrefs.end();
 
     stmCloudState = STMC_UPDATED;
-    targetStmFirmware.available = false;
-    cloudLogf("[OTA] main module updated to v%s and restarted", stmInstalledVersion);
+    stmCloudError[0] = '\0';
+    targetStmFirmware.available = isStmUpdateAvailable();
+    cloudLogf("[OTA] main module updated to v%s%s", targetStmFirmware.version, note);
     debugLog(DBG_OTA, DBG_OTA_STM_CLOUD, 1);
     publishOTAAttributes();
-    return true;
+}
+
+void serviceStmOtaVerify() {
+    if (!stmVerifyPending) return;
+
+    if (stmVersionSeq() != stmVerifySeq) {   // a frame with a version came in after the restart
+        stmVerifyPending = false;
+        uint32_t now = stmVersionRaw(), want = 0;
+        bool parsed = parseFwVersion(targetStmFirmware.version, want);
+        String nowStr = stmVersionString();
+        debugLog(DBG_OTA, DBG_OTA_STM_CHECK, (int32_t)now);
+        if (parsed && now == want) {
+            stmInstalled(" (main module confirms it)");
+        } else if (stmVerifyPrevKnown && now == stmVerifyPrevRaw) {
+            // sw_error is 96 chars: keep these short.
+            stmFail("main module still reports v%s (same as before), package is v%s",
+                    nowStr.c_str(), targetStmFirmware.version);
+        } else {
+            stmFail("main module reports v%s, package is v%s", nowStr.c_str(), targetStmFirmware.version);
+        }
+        return;
+    }
+
+    // STM firmware older than the version report sends no version: accept the restart.
+    if (millis() - stmVerifyStart > STM_VERIFY_TIMEOUT_MS) {
+        stmVerifyPending = false;
+        stmInstalled(" - the main module did not report a version (older STM firmware?)");
+    }
 }

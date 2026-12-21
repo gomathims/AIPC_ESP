@@ -67,6 +67,9 @@
       return Math.round(a / 86400) + " days";
     }
 
+    // Main module version as the STM packs it: major*10000 + minor*100 + patch.
+    function ver(v) { return Math.floor(v / 10000) + "." + (Math.floor(v / 100) % 100) + "." + (v % 100); }
+
     function describe(e) {
       var a = e.a, v = e.v;
       switch (e.c) {
@@ -112,7 +115,10 @@
             return "Main module update (local page, " + (a === 4 ? "upload" : "install") + "): " + (STM_RES[v] || ("error " + v));
           if (a === 6) return "Main module update from cloud started";
           if (a === 7) return "Main module update from cloud: " + (v ? "installed" : "failed");
+          if (a === 11) return "Main module update refused: v" + ver(v) + " is already running (same version)";
+          if (a === 12) return "Main module after the update reports v" + ver(v);
           return "Firmware update (" + a + ")";
+        case 72: return "Main module firmware v" + ver(v);
       }
       return "Debug event " + e.c;
     }

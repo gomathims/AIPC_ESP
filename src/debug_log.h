@@ -64,6 +64,7 @@ enum DebugEvent : uint8_t {
 
     // Firmware updates
     DBG_OTA             = 70,  // a = DebugOtaSource; v = 1 OK, 0 failed (STM: v = result code)
+    DBG_STM_VERSION     = 72,  // main module reported a (new) firmware version; v = packed (10203 = 1.2.3)
 };
 
 enum DebugSetting : uint8_t {
@@ -84,6 +85,9 @@ enum DebugOtaSource : uint8_t {
     DBG_OTA_WEB_START = 8,   // WiFi module firmware upload from the local web page started
     DBG_OTA_STM_WEB_START = 9, // main module firmware upload from the local web page started
     DBG_OTA_WEB_PIN = 10,    // local web page update refused: wrong PIN; v = 1 WiFi module, 2 main module
+    DBG_OTA_STM_SAME = 11,   // main module update refused: same version already running; v = packed version
+    DBG_OTA_STM_CHECK = 12,  // main module after an update: v = packed version it now reports
+                             //   (the result text is in the cloud log / web message)
 };
 
 // Why the time is being sent to the main module RTC (set before `timesynced = true`).

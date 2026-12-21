@@ -300,21 +300,25 @@
             .prot-field span { font-size:.78rem; color:#555; }
             .prot-field input { width:100px; }
             .prot-stat { font-size:.7rem; font-weight:700; color:#999; }
+            /* "Enable protection" row with its own info icon on the right */
+            .prot-en-row { display:flex; align-items:center; justify-content:space-between; position:relative; }
+            .prot-en-row .prot-en { margin:6px 0 8px; }
+            .collapsible-section.expanded .prot-en-row > .hi { position:static !important; display:inline-block; padding:0 4px; }
+            /* Same yellow box under the icon as the section's top "i". */
+            .prot-en-row > .ht { top:100%; right:0; width:270px; max-width:85vw; line-height:1.45; }
+            .prot-en-row > .ht b { display:block; margin-top:6px; }
+            /* Opens on a tap like every "i" (style.css .ht.open + app.js). */
           </style>
           <div class="other-settings gap-flex">
             <div class="collapsible-section i-c-c gap-flex cn pd2">
               <div class="hc pr">
                 <h4 class="sh">Phase Protection</h4>
-                <span class="hi" tabindex="0">i</span>
-                <span class="ht">Enable protection per phase and set its limits.
-                  Low Voltage: 150–250 V. High Voltage: 200–290 V (must be above Low Voltage).
-                  Overload Current: 0.01–50 A. Saving requires your device PIN.</span>
               </div>
 
               <div class="prot-box" style="border-left:4px solid #c62828;">
                 <div class="prot-head"><b style="color:#c62828;">Phase L1</b><span class="prot-stat" id="protStat1">—</span></div>
                 <div class="prot-live">Live: <span id="protLiveV1">—</span> V&nbsp;/&nbsp;<span id="protLiveI1">—</span> A</div>
-                <label class="prot-en"><input type="checkbox" id="protEn1" /> Enable protection</label>
+                <div class="prot-en-row"><label class="prot-en"><input type="checkbox" id="protEn1" /> Enable protection</label><span class="hi" tabindex="0">i</span><span class="ht">Tick <i>Enable protection</i> to set the high voltage, low voltage and overload limits for this phase.<b>High Voltage (200&ndash;290 V)</b>If the voltage goes above this limit, the output is cut off. This protects your appliances from sudden surges and from a floating (broken) neutral.<b>Low Voltage (150&ndash;250 V)</b>If the voltage falls below this limit, the output is cut off. This protects your appliances from brownouts and the damage low voltage causes (motors, compressors, pumps).<b>Overload Current (0.01&ndash;50 A)</b>Set this no higher than the current your wiring can safely carry. If the current goes above it during a switch-over, you get an alert. At any other time, the output is tripped within 7 seconds.</span></div>
                 <div class="prot-field"><span>High Voltage (V) <small style="color:#999;">200–290</small></span><input type="number" id="protHv1" step="1" min="200" max="290" class="idB" /></div>
                 <div class="prot-field"><span>Low Voltage (V) <small style="color:#999;">150–250</small></span><input type="number" id="protLv1" step="1" min="150" max="250" class="idB" /></div>
                 <div class="prot-field"><span>Overload Current (A) <small style="color:#999;">0.01–50</small></span><input type="number" id="protHi1" step="0.01" min="0.01" max="50" class="idB" /></div>
@@ -323,7 +327,7 @@
               <div class="prot-box" style="border-left:4px solid #f57f17;">
                 <div class="prot-head"><b style="color:#f57f17;">Phase L2</b><span class="prot-stat" id="protStat2">—</span></div>
                 <div class="prot-live">Live: <span id="protLiveV2">—</span> V&nbsp;/&nbsp;<span id="protLiveI2">—</span> A</div>
-                <label class="prot-en"><input type="checkbox" id="protEn2" /> Enable protection</label>
+                <div class="prot-en-row"><label class="prot-en"><input type="checkbox" id="protEn2" /> Enable protection</label><span class="hi" tabindex="0">i</span><span class="ht">Tick <i>Enable protection</i> to set the high voltage, low voltage and overload limits for this phase.<b>High Voltage (200&ndash;290 V)</b>If the voltage goes above this limit, the output is cut off. This protects your appliances from sudden surges and from a floating (broken) neutral.<b>Low Voltage (150&ndash;250 V)</b>If the voltage falls below this limit, the output is cut off. This protects your appliances from brownouts and the damage low voltage causes (motors, compressors, pumps).<b>Overload Current (0.01&ndash;50 A)</b>Set this no higher than the current your wiring can safely carry. If the current goes above it during a switch-over, you get an alert. At any other time, the output is tripped within 7 seconds.</span></div>
                 <div class="prot-field"><span>High Voltage (V) <small style="color:#999;">200–290</small></span><input type="number" id="protHv2" step="1" min="200" max="290" class="idB" /></div>
                 <div class="prot-field"><span>Low Voltage (V) <small style="color:#999;">150–250</small></span><input type="number" id="protLv2" step="1" min="150" max="250" class="idB" /></div>
                 <div class="prot-field"><span>Overload Current (A) <small style="color:#999;">0.01–50</small></span><input type="number" id="protHi2" step="0.01" min="0.01" max="50" class="idB" /></div>
@@ -332,7 +336,7 @@
               <div class="prot-box" style="border-left:4px solid #1565c0;">
                 <div class="prot-head"><b style="color:#1565c0;">Phase L3</b><span class="prot-stat" id="protStat3">—</span></div>
                 <div class="prot-live">Live: <span id="protLiveV3">—</span> V&nbsp;/&nbsp;<span id="protLiveI3">—</span> A</div>
-                <label class="prot-en"><input type="checkbox" id="protEn3" /> Enable protection</label>
+                <div class="prot-en-row"><label class="prot-en"><input type="checkbox" id="protEn3" /> Enable protection</label><span class="hi" tabindex="0">i</span><span class="ht">Tick <i>Enable protection</i> to set the high voltage, low voltage and overload limits for this phase.<b>High Voltage (200&ndash;290 V)</b>If the voltage goes above this limit, the output is cut off. This protects your appliances from sudden surges and from a floating (broken) neutral.<b>Low Voltage (150&ndash;250 V)</b>If the voltage falls below this limit, the output is cut off. This protects your appliances from brownouts and the damage low voltage causes (motors, compressors, pumps).<b>Overload Current (0.01&ndash;50 A)</b>Set this no higher than the current your wiring can safely carry. If the current goes above it during a switch-over, you get an alert. At any other time, the output is tripped within 7 seconds.</span></div>
                 <div class="prot-field"><span>High Voltage (V) <small style="color:#999;">200–290</small></span><input type="number" id="protHv3" step="1" min="200" max="290" class="idB" /></div>
                 <div class="prot-field"><span>Low Voltage (V) <small style="color:#999;">150–250</small></span><input type="number" id="protLv3" step="1" min="150" max="250" class="idB" /></div>
                 <div class="prot-field"><span>Overload Current (A) <small style="color:#999;">0.01–50</small></span><input type="number" id="protHi3" step="0.01" min="0.01" max="50" class="idB" /></div>
@@ -341,14 +345,17 @@
               <div class="prot-box" style="border-left:4px solid #2e7d32;">
                 <div class="prot-head"><b style="color:#2e7d32;">Inverter</b><span class="prot-stat" id="protStat4">—</span></div>
                 <div class="prot-live">Live: <span id="protLiveV4">—</span> V&nbsp;/&nbsp;<span id="protLiveI4">—</span> A&nbsp;/&nbsp;<span id="protLiveP4">—</span> W</div>
-                <label class="prot-en"><input type="checkbox" id="protEn4" /> Enable protection</label>
+                <div class="prot-en-row"><label class="prot-en"><input type="checkbox" id="protEn4" /> Enable protection</label><span class="hi" tabindex="0">i</span><span class="ht">Tick <i>Enable protection</i> to set the high voltage, low voltage, overload and power limits for the inverter.<b>High Voltage (200&ndash;290 V)</b>If the voltage goes above this limit, the output is cut off. This protects your appliances from sudden surges and from a floating (broken) neutral.<b>Low Voltage (150&ndash;250 V)</b>If the voltage falls below this limit, the output is cut off. This protects your appliances from brownouts and the damage low voltage causes (motors, compressors, pumps).<b>Overload Current (0.01&ndash;50 A)</b>Set this no higher than the current your wiring can safely carry. If the current goes above it during a switch-over, you get an alert. At any other time, the output is tripped within 7 seconds.<b>Power Limit (1&ndash;10000 W)</b>An inverter can supply only up to its rated capacity. Set this to your inverter's rated output in watts (for example, a 1 kVA inverter usually gives about 800 W). Drawing more power than this overloads the inverter, so the protection acts on it.</span></div>
                 <div class="prot-field"><span>High Voltage (V) <small style="color:#999;">200–290</small></span><input type="number" id="protHv4" step="1" min="200" max="290" class="idB" /></div>
                 <div class="prot-field"><span>Low Voltage (V) <small style="color:#999;">150–250</small></span><input type="number" id="protLv4" step="1" min="150" max="250" class="idB" /></div>
                 <div class="prot-field"><span>Overload Current (A) <small style="color:#999;">0.01–50</small></span><input type="number" id="protHi4" step="0.01" min="0.01" max="50" class="idB" /></div>
                 <div class="prot-field"><span>Power Limit (W) <small style="color:#999;">1–10000</small></span><input type="number" id="protHp4" step="1" min="1" max="10000" class="idB" /></div>
               </div>
 
-              <div style="margin-top:10px;"><input type="button" class="cn button" value="Save Protection" onclick="saveProtection()" /></div>
+              <div style="margin-top:10px; display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                <input type="button" class="cn button" value="Save Protection" onclick="saveProtection()" />
+                <small style="color:#888; font-size:.72rem;">Saving asks for your device PIN.</small>
+              </div>
               <p id="protMsg" class="cn" style="min-height:16px;"></p>
             </div>
           </div>
@@ -516,7 +523,10 @@
                 <span class="hi" tabindex="0">i</span>
                 <span class="ht">WiFi module: upload its .bin file, the WiFi module restarts afterwards.
                   Main module: upload its .bin file, only the main module restarts and metering stops
-                  for the duration. Do not power off during an update.</span>
+                  for the duration. Put the version in the file name (e.g. AIPC_STM_v1.0.1.bin):
+                  a file with the version the main module already runs is refused. After the
+                  install the main module's reported version is checked.
+                  Do not power off during an update.</span>
               </div>
               <div class="collapsible-content">
                 <p class="sub-h">WiFi module</p>
@@ -530,6 +540,7 @@
                 <p id="otaMsg" class="cn" style="min-height:16px;"></p>
 
                 <p class="sub-h">Main module</p>
+                <p class="cn">Current Version: <span id="stmVersion">—</span></p>
                 <form name="stmUploadForm" id="stmUploadForm" method="POST" action="/updateSTM32"
                       enctype="multipart/form-data" onsubmit="return stm32Update(event)">
                   <label for="stmFirmware" class="pb2">Firmware (.bin):</label><br />

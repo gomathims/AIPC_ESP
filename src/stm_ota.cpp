@@ -2,6 +2,8 @@
 
 #include <LittleFS.h>
 
+#include "stm_version.h"   // stmEventFramePayload: event frames seen while the STM restarts
+
 volatile uint8_t stmOtaProgress = 0;
 volatile bool    stmOtaInProgress = false;
 char             stmOtaMessage[96] = {0};
@@ -75,6 +77,26 @@ static uint32_t crc32Update(uint32_t crc, const uint8_t *p, size_t n) {
             crc = (crc >> 1) ^ (0xEDB88320UL & (0UL - (crc & 1UL)));
     }
     return crc;
+}
+
+// After a leading 0xEE: read the rest of an STM event frame (0xAE, LEN 8 or 12,
+// payload, checksum), check it and hand it to main.cpp. false = not an event frame.
+static bool readEventFrame() {
+    uint8_t f[1 + 12 + 1];   // LEN + largest payload + checksum
+    if (readByte(50) != 0xAE) return false;
+    int len = readByte(50);
+    if (len != 8 && len != 12) return false;
+    f[0] = (uint8_t)len;
+    for (int i = 1; i <= len + 1; i++) {
+        int c = readByte(50);
+        if (c < 0) return false;
+        f[i] = (uint8_t)c;
+    }
+    uint8_t sum = 0;
+    for (int i = 0; i <= len; i++) sum += f[i];
+    if ((uint8_t)~sum != f[len + 1]) return false;
+    stmEventFramePayload(&f[1], (uint8_t)len);
+    return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -265,6 +287,14 @@ StmOtaResult stmOtaApply() {
     while (millis() - start < STM_APPLY_TIMEOUT_MS) {
         int b = readByte(200);
         if (b < 0) { yield(); continue; }
+        // The new firmware announces its start with an event frame (restart bit) that
+        // also carries its version. Pass it on instead of dropping it - it is how the
+        // update gets verified - and it proves the application is running.
+        if (b == 0xEE && readEventFrame()) {
+            snprintf(stmOtaMessage, sizeof(stmOtaMessage), "applied - main module restarted");
+            stmOtaInProgress = false;
+            return STM_OTA_OK;
+        }
         match = (b == (int)(uint8_t)marker[match]) ? (match + 1) : 0;
         if (match == 3) {
             snprintf(stmOtaMessage, sizeof(stmOtaMessage), "applied - main module restarted");
