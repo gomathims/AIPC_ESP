@@ -2,6 +2,7 @@
 
 #include "prefs_store.h"    // LittleFS-backed Preferences shim
 #include "meter_state.h"
+#include "heavy_load.h"
 
 static Preferences protPrefs;
 static const char *PROT_NS = "prot";
@@ -13,6 +14,31 @@ PhaseProtection prot[PROT_PHASES] = {
     {false, 250.0f, 180.0f, 20.0f, 0.0f},
     {false, 250.0f, 180.0f, 20.0f, PROT_POWER_DEFAULT},   // UPS / Inverter
 };
+
+HeavyLoadMgmt heavyLoad = {false, HL_CAP_DEFAULT, HL_SS_DEFAULT, 0, "", ""};
+
+// forFile = true  -> written to LittleFS (includes the PIN)
+// forFile = false -> sent to the web page (PIN hidden, live link status added)
+static void putHeavyLoad(JsonDocument &doc, bool forFile) {
+    JsonObject h = doc["hl"].to<JsonObject>();
+    h["en"] = heavyLoad.enabled;
+    h["cap"] = heavyLoad.capW;
+    h["ss"] = heavyLoad.ssW;
+    h["ip"] = heavyLoad.ssIP ? IPAddress(heavyLoad.ssIP).toString() : "";
+    h["name"] = heavyLoad.ssName;
+    if (forFile) {
+        h["pin"] = heavyLoad.ssPin;
+    } else {
+        h["pinSet"] = heavyLoad.ssPin[0] != '\0';
+        heavyLoadStatusJson(h);   // heavy_load.cpp: allow/block + last send result
+    }
+}
+
+static bool isPin4(const char *p) {
+    if (strlen(p) != 4) return false;
+    for (int i = 0; i < 4; i++) if (p[i] < '0' || p[i] > '9') return false;
+    return true;
+}
 
 static float livePower(int i) {
     switch (i) {
@@ -60,6 +86,16 @@ void initProtection() {
                 prot[i].highI = arr[i]["hi"] | prot[i].highI;
                 if (i == PROT_UPS_IDX) prot[i].highP = arr[i]["hp"] | prot[i].highP;
             }
+            JsonObjectConst h = doc["hl"];
+            if (h) {
+                heavyLoad.enabled = h["en"] | false;
+                heavyLoad.capW = h["cap"] | (uint16_t)HL_CAP_DEFAULT;
+                heavyLoad.ssW = h["ss"] | (uint16_t)HL_SS_DEFAULT;
+                IPAddress ip;
+                heavyLoad.ssIP = ip.fromString(h["ip"] | "") ? uint32_t(ip) : 0;
+                strlcpy(heavyLoad.ssName, h["name"] | "", sizeof(heavyLoad.ssName));
+                strlcpy(heavyLoad.ssPin, h["pin"] | "", sizeof(heavyLoad.ssPin));
+            }
         }
     }
 }
@@ -83,6 +119,7 @@ String getProtectionJson() {
         }
         o["status"] = phaseStatus(i);
     }
+    putHeavyLoad(doc, false);
     String out;
     serializeJson(doc, out);
     return out;
@@ -112,7 +149,41 @@ bool saveProtectionFromJson(JsonDocument &doc) {
                 (tmp[i].highP < PROT_POWER_MIN || tmp[i].highP > PROT_POWER_MAX)) return false;
         }
     }
+    // Heavy load management: optional block, so an older client without "hl"
+    // keeps the stored values. Watts checked only when enabled; SuperSmart's
+    // load must be below the capacity or it could never be allowed to start.
+    HeavyLoadMgmt hl = heavyLoad;
+    JsonObjectConst h = doc["hl"];
+    if (h) {
+        hl.enabled = h["en"] | false;
+        long cap = h["cap"] | 0L, ss = h["ss"] | 0L;
+        if (hl.enabled) {
+            if (cap < HL_W_MIN || cap > HL_W_MAX || ss < HL_W_MIN || ss > HL_W_MAX || ss >= cap) return false;
+        }
+        if (cap >= HL_W_MIN && cap <= HL_W_MAX) hl.capW = (uint16_t)cap;
+        if (ss >= HL_W_MIN && ss <= HL_W_MAX) hl.ssW = (uint16_t)ss;
+
+        // SuperSmart chosen from the Scan list: its IP ("" = none) + name for display.
+        const char *ipStr = h["ip"] | "";
+        IPAddress ip;
+        if (*ipStr == '\0') hl.ssIP = 0;
+        else if (ip.fromString(ipStr) && uint32_t(ip) != 0) hl.ssIP = uint32_t(ip);
+        else return false;
+        strlcpy(hl.ssName, h["name"] | "", sizeof(hl.ssName));
+        // PIN: empty = keep the saved one (the page never receives it back).
+        const char *pin = h["pin"] | "";
+        if (*pin) {
+            if (!isPin4(pin)) return false;
+            strlcpy(hl.ssPin, pin, sizeof(hl.ssPin));
+        }
+        // To send anything AIPC needs both where (a chosen SuperSmart) and the password (PIN).
+        if (hl.enabled && (hl.ssIP == 0 || hl.ssPin[0] == '\0')) return false;
+    }
+
     for (int i = 0; i < PROT_PHASES; i++) prot[i] = tmp[i];
+    bool hlChanged = memcmp(&hl, &heavyLoad, sizeof(hl)) != 0;
+    heavyLoad = hl;
+    if (hlChanged) heavyLoadSettingsChanged();   // send the current state again right away
 
     JsonDocument save;
     JsonArray sarr = save["phases"].to<JsonArray>();
@@ -124,6 +195,7 @@ bool saveProtectionFromJson(JsonDocument &doc) {
         o["hi"] = prot[i].highI;
         if (i == PROT_UPS_IDX) o["hp"] = prot[i].highP;
     }
+    putHeavyLoad(save, true);
     String s;
     serializeJson(save, s);
 

@@ -2,6 +2,7 @@
 #define PREFERENCE_MANAGEMENT_H
 
 #include <Arduino.h>
+#include <IPAddress.h>
 
 // ---- Persisted settings (LittleFS-backed) shared with the WiFi web portal ----
 
@@ -18,6 +19,23 @@ extern char apPassword[65];        // Access Point password ("" = open AP)
 extern bool isWiFiSet;             // true when a WiFi SSID has been provisioned
 extern bool isAPPassSet;           // true when a (>=8 char) AP password is set
 extern volatile bool isWifiChanged; // set when creds change, to trigger a reconnect
+
+// Optional fixed (static) IP for the WiFi station link. All zero = DHCP (default).
+// Same idea and field names as the SuperSmart/Flowtest "IP Settings (Optional)".
+extern IPAddress staStaticIP;      // preferred IP     ("prefIP")
+extern IPAddress staGateway;       // gateway / router ("gwIP")
+extern IPAddress staSubnet;        // subnet mask      ("sbMask"), default 255.255.255.0
+extern IPAddress staDns1;          // primary DNS      ("pDNS"),   default 8.8.8.8
+extern IPAddress staDns2;          // secondary DNS    ("sDNS"),   default 1.1.1.1
+
+// True when a static IP + gateway are stored (otherwise the router's DHCP is used).
+bool isStaticIPSet();
+
+// Validate and persist the static IP settings. ip == "" switches back to DHCP.
+// gw is required with ip; mask / dns may be "" (defaults are used).
+// Returns nullptr on success, or a user-facing error message.
+const char *saveStaticIP(const char *ip, const char *gw, const char *mask,
+                         const char *dns1, const char *dns2);
 
 // Load all persisted settings into the buffers above. Call once at boot.
 void initPreferences();

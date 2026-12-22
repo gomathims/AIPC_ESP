@@ -484,6 +484,15 @@ function applyWiFiStatus(s) {
   document.title = s.deviceName + " — Meter";
   if (!$("deviceName").value) $("deviceName").value = s.deviceName;
   if (!$("ssid").value && s.savedSSID) $("ssid").value = s.savedSSID;
+  if (!ipFormFilled && s.prefIP !== undefined) {
+    ipFormFilled = true;
+    $("prefIP").value = s.prefIP || "";
+    $("gwIP").value = s.gwIP || "";
+    $("sbMask").value = s.sbMask || "";
+    $("pDNS").value = s.pDNS || "";
+    $("sDNS").value = s.sDNS || "";
+    if (s.staticIP) toggleIpSettings(true);
+  }
 
   $("apwifiName").textContent = s.ssid || "";
   setWifiIcon(s.mode, s.rssi);
@@ -617,10 +626,39 @@ function postWithPin(url, obj, msgId, okText, after) {
     .catch(function () { setMsg(msgId, "Request failed.", false); });
 }
 
+// ---------- optional fixed IP ("IP Settings") ----------
+var ipFormFilled = false;   // fill the IP fields from the device once, never over user typing
+
+function toggleIpSettings(show) {
+  var box = $("ipSettings");
+  var open = (show === undefined) ? box.style.display === "none" : show;
+  box.style.display = open ? "" : "none";
+  $("toggleIpSettings").innerHTML = "IP Settings (Optional) " + (open ? "&#9650;" : "&#9660;");
+}
+
+function isValidIPv4(s) {
+  return /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/.test(s);
+}
+
 function saveWifi() {
   var ssid = $("ssid").value.trim();
   if (!ssid) { setMsg("wifiMsg", "Enter a WiFi name.", false); return; }
-  postWithPin("/api/setWiFi", { ssid: ssid, pass: $("pass").value }, "wifiMsg", "Saved.");
+  var body = { ssid: ssid, pass: $("pass").value };
+  var ip = {
+    prefIP: $("prefIP").value.trim(), gwIP: $("gwIP").value.trim(), sbMask: $("sbMask").value.trim(),
+    pDNS: $("pDNS").value.trim(), sDNS: $("sDNS").value.trim()
+  };
+  if (ip.prefIP) {
+    if (!isValidIPv4(ip.prefIP)) { setMsg("wifiMsg", "Invalid Preferred IP address.", false); return; }
+    if (!isValidIPv4(ip.gwIP)) { setMsg("wifiMsg", "Enter a valid Gateway IP (your router's address).", false); return; }
+    var opt = [["sbMask", "Subnet Mask"], ["pDNS", "Primary DNS"], ["sDNS", "Secondary DNS"]];
+    for (var i = 0; i < opt.length; i++) {
+      var v = ip[opt[i][0]];
+      if (v && !isValidIPv4(v)) { setMsg("wifiMsg", "Invalid " + opt[i][1] + ".", false); return; }
+    }
+  }
+  Object.assign(body, ip);   // empty prefIP = automatic IP (DHCP)
+  postWithPin("/api/setWiFi", body, "wifiMsg", "Saved.");
 }
 function saveName() {
   var name = $("deviceName").value.trim();
@@ -641,6 +679,8 @@ function disconnectWifi() {
   if (!confirm("Forget the saved WiFi and switch to Access Point mode?")) return;
   postWithPin("/api/disableWiFi", {}, "wifiMsg", "Disconnected.", function () {
     $("ssid").value = "";
+    ["prefIP", "gwIP", "sbMask", "pDNS", "sDNS"].forEach(function (id) { $(id).value = ""; });
+    toggleIpSettings(false);
   });
 }
 function resetEnergy() {
@@ -766,6 +806,18 @@ function loadProtection() {
         if (!protLoaded) fillProt(i, ph[k]);   // don't clobber edits after first load
         updProtStatus(i, ph[k]);
       }
+      if (res.hl) {
+        if (!protLoaded) {
+          $("hlEn").checked = !!res.hl.en;
+          $("hlCap").value = res.hl.cap;
+          $("hlSs").value = res.hl.ss;
+          hlPick(res.hl.name || "", res.hl.ip || "");
+          hlShow();
+        }
+        hlPinSet = !!res.hl.pinSet;
+        $("hlPin").placeholder = hlPinSet ? "saved (leave empty to keep)" : "4 digits";
+        hlStatus(res.hl);
+      }
       protLoaded = true;
     })
     .catch(function () {})
@@ -788,7 +840,69 @@ function showToast(text, ok) {
   }, 5000);   // disappears after 5 seconds
 }
 
+// Heavy load management via SuperSmart: the fields show only when enabled.
+var hlPinSet = false;   // a SuperSmart PIN is already saved in AIPC
+function hlShow() { $("hlFields").style.display = $("hlEn").checked ? "" : "none"; }
+
+// Live line under the fields, e.g. "Now 2.4 kW · SuperSmart: ALLOWED · sent 12 s ago ✓"
+function hlStatus(h) {
+  if (!h.en) { $("hlStat").textContent = "—"; return; }
+  var t = "Now " + (h.totalW / 1000).toFixed(2) + " kW · SuperSmart: " + (h.allow ? "ALLOWED" : "BLOCKED");
+  if (h.link === "ok") t += " · sent " + h.sentAgo + " s ago ✓";
+  else if (h.link === "fail") t += " · SuperSmart not reachable (code " + h.code + ") - press Scan to check its IP";
+  $("hlStat").textContent = t;
+  $("hlStat").style.color = (h.link === "fail") ? "#d32f2f" : (h.allow ? "#1b7a4b" : "#e65100");
+}
+
+// ---- Scan: AIPC lists the EVIQtech devices on the same router, user picks one ----
+var hlChosen = { name: "", ip: "" };   // the SuperSmart picked from the list
+
+function hlPick(name, ip) {
+  hlChosen = { name: name, ip: ip };
+  $("hlSel").textContent = ip ? (name ? name + " (" + ip + ")" : ip) : "none";
+}
+
+function hlScan() {
+  var btn = $("hlScanBtn"), box = $("hlList");
+  btn.disabled = true;
+  box.textContent = "Scanning the network…";
+  fetch("/api/scanEviqtech").then(guard)
+    .then(function (r) { return r.json(); })
+    .then(function (res) {
+      var list = res.devices || [];
+      box.textContent = "";
+      if (!list.length) { box.textContent = "No EVIQtech device found. Is SuperSmart on the same WiFi?"; return; }
+      list.forEach(function (d) {
+        var b = document.createElement("button");   // one button per device found
+        b.type = "button";
+        b.className = "cn button";
+        b.style.margin = "3px 6px 3px 0";
+        b.textContent = d.name + "  (" + d.ip + ")";   // textContent: names come from the network
+        b.onclick = function () { hlPick(d.name, d.ip); box.textContent = ""; };
+        box.appendChild(b);
+      });
+    })
+    .catch(function () { box.textContent = "Scan failed."; })
+    .then(function () { btn.disabled = false; });
+}
+
 function saveProtection() {
+  var hl = {
+    en: $("hlEn").checked, cap: parseInt($("hlCap").value, 10), ss: parseInt($("hlSs").value, 10),
+    ip: hlChosen.ip, name: hlChosen.name, pin: $("hlPin").value.trim()
+  };
+  if (hl.en) {
+    if (isNaN(hl.cap) || hl.cap < 1 || hl.cap > 20000 || isNaN(hl.ss) || hl.ss < 1 || hl.ss > 20000) {
+      showToast("Heavy load: enter both powers in watts (1–20000 W).", false); return;
+    }
+    if (hl.ss >= hl.cap) {
+      showToast("Heavy load: SuperSmart load must be less than the maximum power capacity.", false); return;
+    }
+    if (!hl.ip) { showToast("Heavy load: press Scan and choose your SuperSmart.", false); return; }
+    if (hl.pin ? !/^\d{4}$/.test(hl.pin) : !hlPinSet) {
+      showToast("Heavy load: enter the 4-digit SuperSmart PIN.", false); return;
+    }
+  }
   var phases = [];
   for (var i = 1; i <= 4; i++) {   // L1, L2, L3, Inverter
     var ph = {
@@ -829,11 +943,11 @@ function saveProtection() {
   if (!/^\d{4}$/.test(pin)) { showToast("Enter your 4-digit PIN.", false); return; }
   fetch("/api/setProtection", {
     method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ phases: phases, authPin: pin })
+    body: JSON.stringify({ phases: phases, hl: hl, authPin: pin })
   }).then(guard)
     .then(function (r) { return r.text().then(function (t) {
       showToast(t || (r.ok ? "Protection settings saved." : "Save failed."), r.ok);
-      if (r.ok) loadProtection();
+      if (r.ok) { $("hlPin").value = ""; loadProtection(); }
     }); })
     .catch(function () { showToast("Request failed.", false); });
 }

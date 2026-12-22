@@ -308,6 +308,13 @@
             .prot-en-row > .ht { top:100%; right:0; width:270px; max-width:85vw; line-height:1.45; }
             .prot-en-row > .ht b { display:block; margin-top:6px; }
             /* Opens on a tap like every "i" (style.css .ht.open + app.js). */
+            /* Small on/off toggle (heavy load management). */
+            .hl-tog { position:relative; width:38px; height:21px; flex:0 0 38px; cursor:pointer; }
+            .hl-tog input { opacity:0; width:0; height:0; position:absolute; }
+            .hl-tog span { position:absolute; inset:0; background:#bbb; border-radius:21px; transition:.2s; }
+            .hl-tog span:after { content:""; position:absolute; left:3px; top:3px; width:15px; height:15px; background:#fff; border-radius:50%; transition:.2s; }
+            .hl-tog input:checked + span { background:#6a1b9a; }
+            .hl-tog input:checked + span:after { transform:translateX(17px); }
           </style>
           <div class="other-settings gap-flex">
             <div class="collapsible-section i-c-c gap-flex cn pd2">
@@ -350,6 +357,22 @@
                 <div class="prot-field"><span>Low Voltage (V) <small style="color:#999;">150–250</small></span><input type="number" id="protLv4" step="1" min="150" max="250" class="idB" /></div>
                 <div class="prot-field"><span>Overload Current (A) <small style="color:#999;">0.01–50</small></span><input type="number" id="protHi4" step="0.01" min="0.01" max="50" class="idB" /></div>
                 <div class="prot-field"><span>Power Limit (W) <small style="color:#999;">1–10000</small></span><input type="number" id="protHp4" step="1" min="1" max="10000" class="idB" /></div>
+              </div>
+
+              <div class="prot-box" style="border-left:4px solid #6a1b9a;">
+                <div class="prot-head">
+                  <b style="color:#6a1b9a;">Heavy load management via SuperSmart</b>
+                  <label class="hl-tog"><input type="checkbox" id="hlEn" onchange="hlShow()" /><span></span></label>
+                </div>
+                <div id="hlFields" style="display:none;">
+                  <div class="prot-field"><span>Maximum power capacity of AIPC (W) <small style="color:#999;">1–20000</small></span><input type="number" id="hlCap" step="1" min="1" max="20000" class="idB" /></div>
+                  <div class="prot-field"><span>Load SuperSmart will carry (W) <small style="color:#999;">1–20000</small></span><input type="number" id="hlSs" step="1" min="1" max="20000" class="idB" /></div>
+                  <div class="prot-field"><span>SuperSmart <small style="color:#999;">same router</small></span><input type="button" id="hlScanBtn" class="cn button" value="Scan" onclick="hlScan()" /></div>
+                  <div id="hlList" style="font-size:.8rem; margin:4px 0;"></div>
+                  <div class="prot-live">Selected: <b id="hlSel">none</b></div>
+                  <div class="prot-field"><span>SuperSmart PIN</span><input type="password" id="hlPin" maxlength="4" inputmode="numeric" class="idB" /></div>
+                  <div class="prot-live" id="hlStat">—</div>
+                </div>
               </div>
 
               <div style="margin-top:10px; display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
@@ -418,6 +441,35 @@
                   <span class="view-password" onclick="viewPassword('pass')">
                     <svg class="icon"><use href="#icon-eye"></use></svg>
                   </span>
+                </div>
+                <div style="margin-top:8px;">
+                  <a href="#" id="toggleIpSettings" class="cn" style="text-decoration:none;"
+                     onclick="toggleIpSettings(); return false;">IP Settings (Optional) &#9660;</a>
+                </div>
+                <div id="ipSettings" style="display:none; margin-top:6px;">
+                  <p class="cn" style="font-size:.8rem; font-style:italic; margin:0 0 6px;">
+                    Leave Preferred IP empty to get the address automatically from the router.
+                    Give a fixed IP so other devices on the same router can always reach this unit.</p>
+                  <div>
+                    <p class="p-s pb2" title="Preferred IP">Preferred IP</p>
+                    <input type="text" id="prefIP" class="idB cn" maxlength="15" placeholder="e.g. 192.168.1.50" />
+                  </div>
+                  <div>
+                    <p class="p-s pb2" title="Gateway IP">Gateway IP (router)</p>
+                    <input type="text" id="gwIP" class="idB cn" maxlength="15" placeholder="e.g. 192.168.1.1" />
+                  </div>
+                  <div>
+                    <p class="p-s pb2" title="Subnet Mask">Subnet Mask</p>
+                    <input type="text" id="sbMask" class="idB cn" maxlength="15" placeholder="255.255.255.0 (default)" />
+                  </div>
+                  <div>
+                    <p class="p-s pb2" title="Primary DNS">Primary DNS</p>
+                    <input type="text" id="pDNS" class="idB cn" maxlength="15" placeholder="8.8.8.8 (default)" />
+                  </div>
+                  <div>
+                    <p class="p-s pb2" title="Secondary DNS">Secondary DNS</p>
+                    <input type="text" id="sDNS" class="idB cn" maxlength="15" placeholder="1.1.1.1 (default)" />
+                  </div>
                 </div>
                 <div style="margin-top:8px;">
                   <input type="button" id="submitWiFi" class="cn button" value="Save &amp; Connect" onclick="saveWifi()" />

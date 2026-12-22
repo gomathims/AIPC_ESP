@@ -24,6 +24,7 @@
 #include "time_util.h"
 #include "cumulative_energy.h"
 #include "ws_events.h"
+#include "heavy_load.h"
 
 // web_content.h / web_mappings.h are generated at build time by webgen.py from
 // data/. web_mappings.h DEFINES the maps (stringMap / binaryMap), so it must be
@@ -329,6 +330,15 @@ String portalWiFiStatusJson() {
     doc["mac"] = WiFi.macAddress();
     doc["mdns"] = String(deviceName) + ".local";
 
+    // Stored "IP Settings" (empty strings = automatic / DHCP), to refill the form.
+    bool st = isStaticIPSet();
+    doc["staticIP"] = st;
+    doc["prefIP"] = st ? staStaticIP.toString() : "";
+    doc["gwIP"]   = st ? staGateway.toString() : "";
+    doc["sbMask"] = st ? staSubnet.toString() : "";
+    doc["pDNS"]   = (st && uint32_t(staDns1)) ? staDns1.toString() : "";
+    doc["sDNS"]   = (st && uint32_t(staDns2)) ? staDns2.toString() : "";
+
     String out;
     serializeJson(doc, out);
     return out;
@@ -345,9 +355,23 @@ static void onSetWiFi() {
         server.send(400, "text/plain", "SSID required (<=32 chars), password <=64 chars");
         return;
     }
+    // Optional fixed IP ("IP Settings"). Only touched when the page sends the
+    // fields, so an older client posting just ssid/pass keeps the stored choice.
+    // Validated BEFORE the credentials are saved, so a bad IP changes nothing.
+    if (!doc["prefIP"].isNull()) {
+        const char *err = saveStaticIP(doc["prefIP"] | "", doc["gwIP"] | "", doc["sbMask"] | "",
+                                       doc["pDNS"] | "", doc["sDNS"] | "");
+        if (err) { server.send(400, "text/plain", err); return; }
+    }
     saveWifiCreds(ssid, pass);
     debugLog(DBG_SETTING, DBG_SET_WIFI);
-    server.send(200, "text/plain", "WiFi saved. Connecting...");
+    if (isStaticIPSet()) {
+        server.send(200, "text/plain",
+                    "WiFi saved. Connecting with fixed IP " + staStaticIP.toString() +
+                    " - open http://" + staStaticIP.toString() + " on your network.");
+    } else {
+        server.send(200, "text/plain", "WiFi saved. Connecting...");
+    }
 }
 
 static void onSetDeviceName() {
@@ -497,7 +521,8 @@ static void onSetProtection() {
     JsonDocument doc; if (!readJsonBody(doc)) return;
     if (!verifyDevicePin(doc["authPin"] | "")) { server.send(403, "text/plain", "Incorrect PIN"); return; }
     if (!saveProtectionFromJson(doc)) {
-        server.send(400, "text/plain", "Invalid limits: High Voltage must be greater than Low Voltage, and Overload current > 0.");
+        server.send(400, "text/plain", "Invalid limits: High Voltage must be greater than Low Voltage, Overload current > 0, "
+                                       "SuperSmart load less than the maximum power capacity (1-20000 W), a SuperSmart chosen with Scan, and its 4-digit PIN.");
         return;
     }
     debugLog(DBG_SETTING, DBG_SET_PROTECTION);
@@ -679,6 +704,11 @@ static void registerRoutes() {
         if (!requireAuth()) return;
         server.send(200, "application/json", getProtectionJson());
     });
+    // Heavy load "Scan" button: list EVIQtech devices on the same router (~1.5 s).
+    server.on("/api/scanEviqtech", HTTP_GET, []() {
+        if (!requireAuth()) return;
+        server.send(200, "application/json", heavyLoadScanJson());
+    });
     server.on("/api/deviceName", HTTP_GET, []() {
         server.send(200, "text/plain", deviceName);
     });
@@ -775,6 +805,17 @@ static void beginSTA() {
     cloudLogf("[WiFi] connecting to '%s'...", ssidBuffer);
     WiFi.mode(WIFI_AP_STA);
     bringUpAP();
+    if (isStaticIPSet()) {
+        // Fixed IP: same defaults as SuperSmart when mask / DNS were left empty.
+        IPAddress mask = uint32_t(staSubnet) ? staSubnet : IPAddress(255, 255, 255, 0);
+        IPAddress d1 = uint32_t(staDns1) ? staDns1 : IPAddress(8, 8, 8, 8);
+        IPAddress d2 = uint32_t(staDns2) ? staDns2 : IPAddress(1, 1, 1, 1);
+        WiFi.config(staStaticIP, staGateway, mask, d1, d2);
+        cloudLogf("[WiFi] fixed IP %s gw %s", staStaticIP.toString().c_str(), staGateway.toString().c_str());
+    } else {
+        // All-zero config re-enables DHCP (needed after switching back from a fixed IP).
+        WiFi.config(IPAddress(0, 0, 0, 0), IPAddress(0, 0, 0, 0), IPAddress(0, 0, 0, 0));
+    }
     WiFi.begin(ssidBuffer, wifiPassBuffer);
     wiFiMode = 'C';
     staConnectStart = millis();
@@ -827,6 +868,7 @@ bool portalWiFiConnected() {
 void serviceWiFiPortal() {
     server.handleClient();
     MDNS.update();
+    serviceHeavyLoad();   // heavy load management via SuperSmart (no-op when off)
 
     unsigned long now = millis();
 

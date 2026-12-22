@@ -32,6 +32,22 @@ struct PhaseProtection {
 // 0..2 = L1/L2/L3, 3 = Inverter (4th BL0939 channel).
 #define PROT_PHASES 4
 extern PhaseProtection prot[PROT_PHASES];
+
+// Heavy load management via SuperSmart (ESP side only, not sent to the STM).
+// Stored in the same "prot" cfg as {"hl":{"en":..,"cap":..,"ss":..,"ip":..,"name":..,"pin":..}}.
+struct HeavyLoadMgmt {
+    bool enabled;
+    uint16_t capW;   // maximum power capacity of AIPC (W)
+    uint16_t ssW;    // load the SuperSmart will carry (W)
+    uint32_t ssIP;    // SuperSmart IP, picked from the Scan list (0 = not chosen)
+    char ssName[33];  // SuperSmart device name from the Scan list (shown on the page)
+    char ssPin[5];   // SuperSmart's 4-digit PIN, sent with every message
+};
+#define HL_CAP_DEFAULT  5000
+#define HL_SS_DEFAULT   3000
+#define HL_W_MIN        1
+#define HL_W_MAX        20000
+extern HeavyLoadMgmt heavyLoad;
 extern bool protectionDetailsSaved;
 
 
